@@ -1,0 +1,47 @@
+# ─── Python ───────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.Python
+
+# ─── Editors / OS ─────────────────────────────────────────────────────────
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# ─── Model / HuggingFace cache (large; downloaded on first run) ────────────
+*.safetensors
+*.bin
+.cache/
+hf_cache/
+
+# ─────────────────────────────────────────────────────────────────────────
+#  PRIVACY GUARD — DO NOT COMMIT AUDIO, TRANSCRIPTS, OR LOGS
+#  This tool is meant for private/confidential recordings. Keep them out of git.
+# ─────────────────────────────────────────────────────────────────────────
+*.m4a
+*.mp3
+*.wav
+*.flac
+*.ogg
+*.aac
+*.webm
+*.mp4
+*.wma
+*.txt
+!requirements.txt
+transcriber-log.txt
+.transcriber-log.txt
+
+# Your PERSONAL correction dictionary / domain prompt may contain private jargon.
+corrections.json
+corrections.local.json
+prompt.txt

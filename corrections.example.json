@@ -1,0 +1,16 @@
+{
+  "_comment": "Phonetic correction dictionary. Copy this to 'corrections.json' and edit for YOUR domain, then run: python transcribe.py audio.m4a --corrections corrections.json. Keys = misheard/lowercase forms as the model hears them; values = the correct spelling. Multi-word keys (with spaces) are applied first via exact case-insensitive replacement; single-word keys are fuzzy-matched (rapidfuzz ratio >= 82). Keep the list short and specific to avoid false positives. NONE of these should contain confidential or internal terms if you plan to publish your fork.",
+
+  "tera form": "Terraform",
+  "clod formation": "CloudFormation",
+  "pull rekwest": "pull request",
+  "end to end test": "end-to-end test",
+
+  "lamda": "Lambda",
+  "lamba": "Lambda",
+  "teraform": "Terraform",
+  "kubernates": "Kubernetes",
+  "postgres": "PostgreSQL",
+  "redees": "Redis",
+  "enginx": "nginx"
+}

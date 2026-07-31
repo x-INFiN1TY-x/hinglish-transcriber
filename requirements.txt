@@ -1,0 +1,31 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Hinglish Transcriber — Python dependencies
+# ─────────────────────────────────────────────────────────────────────────────
+# These versions are the ones this project has been verified to run on
+# (Python 3.9.6). Newer versions generally work too; see notes below.
+#
+# ⚠️  INSTALL PYTORCH FIRST, SEPARATELY.
+#     `torch` is deliberately NOT pinned here because the correct wheel depends
+#     on your platform (CPU / NVIDIA CUDA / Apple-Silicon MPS). Installing the
+#     wrong build is the #1 setup problem. See the README "Installation" section:
+#
+#       macOS (Apple Silicon):  pip install torch
+#       Linux/Windows + CUDA:   pip install torch --index-url https://download.pytorch.org/whl/cu126
+#       Linux/Windows CPU-only: pip install torch --index-url https://download.pytorch.org/whl/cpu
+#
+#     Then:  pip install -r requirements.txt
+# ─────────────────────────────────────────────────────────────────────────────
+
+transformers==4.57.6
+silero-vad==6.2.1
+rapidfuzz==3.13.0
+safetensors==0.7.0
+accelerate==1.10.1
+huggingface-hub==0.36.2
+
+# numpy 2.0.2 is the last 2.x line supporting Python 3.9. On Python 3.10+ you
+# may use any numpy>=1.26. Pin kept loose to avoid breaking non-3.9 users.
+numpy>=1.26,<2.1
+
+# torch is installed separately (see header). Minimum supported: torch>=2.1.
+# torch
