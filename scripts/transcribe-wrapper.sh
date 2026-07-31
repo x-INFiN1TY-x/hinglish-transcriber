@@ -21,7 +21,13 @@ export PATH="/opt/homebrew/bin:/opt/local/bin:/usr/local/bin:$PATH"
 
 is_macos() { [ "$(uname -s)" = "Darwin" ]; }
 notify() {  # $1 = subtitle, $2 = message  (macOS only; no-op elsewhere)
-    is_macos && osascript -e "display notification \"$2\" with title \"🎙️ Hinglish Transcriber\" subtitle \"$1\"" 2>/dev/null || true
+    is_macos || return 0
+    # Escape backslashes and double-quotes so a crafted filename cannot break out of
+    # the AppleScript string literal and inject arbitrary commands.
+    local sub msg
+    sub=$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')
+    msg=$(printf '%s' "$2" | sed 's/\\/\\\\/g; s/"/\\"/g')
+    osascript -e "display notification \"$msg\" with title \"🎙️ Hinglish Transcriber\" subtitle \"$sub\"" 2>/dev/null || true
 }
 
 if ! command -v ffmpeg >/dev/null 2>&1; then
@@ -38,9 +44,16 @@ AUDIO="${1:-}"
 "$PYTHON" "$REPO_DIR/transcribe.py" "$@"
 STATUS=$?
 
-# On macOS, open the produced .txt next to the audio file for convenience.
+# On macOS, open the produced .txt for convenience. Honor --output if the caller
+# passed one; otherwise the transcript sits next to the audio file.
 if [ $STATUS -eq 0 ] && [ -n "$AUDIO" ] && is_macos; then
-    TXT="${AUDIO%.*}.txt"
+    OUT_OVERRIDE=""
+    prev=""
+    for a in "$@"; do
+        [ "$prev" = "--output" ] && OUT_OVERRIDE="$a"
+        prev="$a"
+    done
+    TXT="${OUT_OVERRIDE:-${AUDIO%.*}.txt}"
     [ -f "$TXT" ] && { notify "$(basename "$AUDIO")" "✅ Done"; sleep 1; open "$TXT"; }
 fi
 

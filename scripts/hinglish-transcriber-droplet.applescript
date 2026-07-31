@@ -35,7 +35,7 @@ end wrapperPath
 
 -- Launch the wrapper in the background for a single audio file.
 on runWrapper(filePath)
-	do shell script "'" & wrapperPath() & "' " & quoted form of filePath & " &"
+	do shell script (quoted form of wrapperPath()) & " " & quoted form of filePath & " &"
 end runWrapper
 
 -- Triggered when files are dropped onto the app icon.

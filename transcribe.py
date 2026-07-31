@@ -113,7 +113,10 @@ def pick_device(requested="auto"):
     if requested == "auto":
         if torch.cuda.is_available():
             device = "cuda"
-        elif getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available():
+        elif (
+            getattr(torch.backends, "mps", None) is not None
+            and torch.backends.mps.is_available()
+        ):
             device = "mps"
         else:
             device = "cpu"
@@ -234,9 +237,19 @@ def preprocess_audio(path):
     try:
         subprocess.run(
             [
-                "ffmpeg", "-y", "-i", path,
-                "-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11",
-                "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", tmp,
+                "ffmpeg",
+                "-y",
+                "-i",
+                path,
+                "-af",
+                "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11",
+                "-ar",
+                "16000",
+                "-ac",
+                "1",
+                "-c:a",
+                "pcm_s16le",
+                tmp,
             ],
             capture_output=True,
             check=True,
@@ -261,7 +274,8 @@ def vad_segment(wav_path, max_seg_s=20):
     vad = load_silero_vad()
     wav = read_audio(wav_path, sampling_rate=16000)
     stamps = get_speech_timestamps(
-        wav, vad,
+        wav,
+        vad,
         sampling_rate=16000,
         min_speech_duration_ms=250,
         min_silence_duration_ms=500,
@@ -350,29 +364,55 @@ def main():
     parser = argparse.ArgumentParser(
         description="Offline Hinglish (Hindi+English) speech-to-text transcriber."
     )
-    parser.add_argument("audio", nargs="?", help="Audio file OR directory to scan. "
-                        "If omitted, scans --dir (default: current directory).")
-    parser.add_argument("--dir", default=None,
-                        help="Directory to scan for audio when no file is given "
-                             "(default: current working directory).")
-    parser.add_argument("--model", default=DEFAULT_MODEL_ID, help="HuggingFace model id.")
-    parser.add_argument("--device", default="auto", choices=["auto", "cuda", "mps", "cpu"],
-                        help="Compute device (default: auto-detect).")
-    parser.add_argument("--corrections", default=None,
-                        help="Path to a JSON correction dictionary (see corrections.example.json).")
-    parser.add_argument("--prompt", default=None,
-                        help="Domain prompt string, or path to a .txt file containing it.")
-    parser.add_argument("--output", default=None,
-                        help="Output .txt path (default: alongside the audio file).")
+    parser.add_argument(
+        "audio",
+        nargs="?",
+        help="Audio file OR directory to scan. "
+        "If omitted, scans --dir (default: current directory).",
+    )
+    parser.add_argument(
+        "--dir",
+        default=None,
+        help="Directory to scan for audio when no file is given "
+        "(default: current working directory).",
+    )
+    parser.add_argument(
+        "--model", default=DEFAULT_MODEL_ID, help="HuggingFace model id."
+    )
+    parser.add_argument(
+        "--device",
+        default="auto",
+        choices=["auto", "cuda", "mps", "cpu"],
+        help="Compute device (default: auto-detect).",
+    )
+    parser.add_argument(
+        "--corrections",
+        default=None,
+        help="Path to a JSON correction dictionary (see corrections.example.json).",
+    )
+    parser.add_argument(
+        "--prompt",
+        default=None,
+        help="Domain prompt string, or path to a .txt file containing it.",
+    )
+    parser.add_argument(
+        "--output",
+        default=None,
+        help="Output .txt path (default: alongside the audio file).",
+    )
     args = parser.parse_args()
 
     device, dtype = pick_device(args.device)
     banner(device, dtype)
 
-    # Resolve domain prompt (inline string or file path).
+    # Resolve domain prompt (inline string or path to a .txt file).
     prompt = DEFAULT_DOMAIN_PROMPT
     if args.prompt:
-        prompt = open(args.prompt, encoding="utf-8").read().strip() if os.path.isfile(args.prompt) else args.prompt
+        if os.path.isfile(args.prompt):
+            with open(args.prompt, encoding="utf-8") as fh:
+                prompt = fh.read().strip()
+        else:
+            prompt = args.prompt
 
     multi_word, single_word, single_keys = load_corrections(args.corrections)
 
@@ -382,13 +422,14 @@ def main():
     print(f"  {B}File:{R}   {name}")
     print(f"  {B}Size:{R}   {size:.1f} MB\n")
 
-    # ── Step 1: preprocess ──
-    print(f"  {Y}⏳ Preprocessing (highpass + loudnorm)...{R}")
-    t0 = time.time()
-    wav_path = preprocess_audio(audio_path)
-    print(f"  {G}✓ Preprocessed{R} {DIM}({fmt(time.time() - t0)}){R}\n")
-
+    # ── Step 1: preprocess ──  (temp WAV created here; always cleaned up in finally)
+    wav_path = None
     try:
+        print(f"  {Y}⏳ Preprocessing (highpass + loudnorm)...{R}")
+        t0 = time.time()
+        wav_path = preprocess_audio(audio_path)
+        print(f"  {G}✓ Preprocessed{R} {DIM}({fmt(time.time() - t0)}){R}\n")
+
         # ── Steps 2-3: VAD segmentation + merge ──
         print(f"  {Y}⏳ VAD segmentation (silero-vad)...{R}")
         t0 = time.time()
@@ -396,58 +437,85 @@ def main():
         segments = merge_segments(segments)
         total_dur = len(audio_np) / 16000
         speech_dur = sum((e - s) for s, e in segments) / 16000
-        print(f"  {G}✓ {len(segments)} speech segments{R} "
-              f"{DIM}({fmt(speech_dur)} speech / {fmt(total_dur)} total){R}\n")
+        print(
+            f"  {G}✓ {len(segments)} speech segments{R} "
+            f"{DIM}({fmt(speech_dur)} speech / {fmt(total_dur)} total){R}\n"
+        )
+
+        # No speech detected → write an empty transcript and skip the costly model load.
+        if not segments:
+            out = args.output or (os.path.splitext(audio_path)[0] + ".txt")
+            with open(out, "w", encoding="utf-8") as f:
+                f.write("")
+            print(f"  {Y}⚠ No speech detected by VAD — nothing to transcribe.{R}")
+            print(f"  {G}💾 Wrote empty transcript to:{R} {out}\n")
+            return
 
         # ── Step 4: load model ──
         print(f"  {Y}⏳ Loading {args.model.split('/')[-1]}...{R}")
         t0 = time.time()
-        processor = AutoProcessor.from_pretrained(args.model)
-        model = AutoModelForSpeechSeq2Seq.from_pretrained(
-            args.model,
-            torch_dtype=dtype,
-            low_cpu_mem_usage=True,
-            use_safetensors=True,
-        ).to(device)
+        try:
+            processor = AutoProcessor.from_pretrained(args.model)
+            model = AutoModelForSpeechSeq2Seq.from_pretrained(
+                args.model,
+                torch_dtype=dtype,
+                low_cpu_mem_usage=True,
+                use_safetensors=True,
+            ).to(device)
+        except (OSError, EnvironmentError) as e:
+            print(f"{RED}✗ Failed to load model '{args.model}': {e}{R}")
+            print(f"{DIM}  Check the model id and your network / HuggingFace cache.{R}")
+            sys.exit(1)
+        model.eval()  # inference only: disable dropout / training-time behaviour
         print(f"  {G}✓ Model loaded{R} {DIM}({fmt(time.time() - t0)}){R}\n")
 
-        # ── Step 4: transcribe each segment ──
+        # ── Step 5: transcribe each segment ──
         prompt_ids = processor.get_prompt_ids(prompt, return_tensors="pt").to(device)
         print(f"  {Y}⏳ Transcribing {len(segments)} segments...{R}")
         t0 = time.time()
         results = []
-        for i, (start, end) in enumerate(segments):
-            chunk = audio_np[start:end]
-            inputs = processor(
-                chunk, sampling_rate=16000, return_tensors="pt",
-                truncation=False, padding="longest", return_attention_mask=True,
-            ).to(device, dtype)
+        # inference_mode() disables autograd → lower memory + faster than plain no_grad.
+        with torch.inference_mode():
+            for i, (start, end) in enumerate(segments):
+                chunk = audio_np[start:end]
+                inputs = processor(
+                    chunk,
+                    sampling_rate=16000,
+                    return_tensors="pt",
+                    truncation=False,
+                    padding="longest",
+                    return_attention_mask=True,
+                ).to(device)
+                # Cast ONLY the float mel features to the compute dtype. attention_mask
+                # / token ids must stay integer — casting them to fp16 (on CUDA) would
+                # silently corrupt generation.
+                inputs["input_features"] = inputs["input_features"].to(dtype)
 
-            ids = model.generate(
-                **inputs,
-                return_timestamps=True,
-                condition_on_prev_tokens=False,
-                compression_ratio_threshold=1.35,
-                logprob_threshold=-1.0,
-                no_speech_threshold=0.6,
-                temperature=(0.0, 0.2, 0.4, 0.6, 0.8, 1.0),
-                language="hi",
-                task="transcribe",
-                prompt_ids=prompt_ids,
-            )
-            text = processor.batch_decode(ids, skip_special_tokens=True)[0].strip()
-            del inputs, ids
-            if text and text.lower() != "nan":
-                results.append(text)
+                ids = model.generate(
+                    **inputs,
+                    return_timestamps=True,
+                    condition_on_prev_tokens=False,
+                    compression_ratio_threshold=1.35,
+                    logprob_threshold=-1.0,
+                    no_speech_threshold=0.6,
+                    temperature=(0.0, 0.2, 0.4, 0.6, 0.8, 1.0),
+                    language="hi",
+                    task="transcribe",
+                    prompt_ids=prompt_ids,
+                )
+                text = processor.batch_decode(ids, skip_special_tokens=True)[0].strip()
+                del inputs, ids
+                if text and text.lower() != "nan":
+                    results.append(text)
 
-            pct = (i + 1) / len(segments) * 100
-            bar = "█" * int(pct // 4) + "░" * (25 - int(pct // 4))
-            print(f"\r  {C}[{bar}] {pct:.0f}%{R}", end="", flush=True)
+                pct = (i + 1) / len(segments) * 100
+                bar = "█" * int(pct // 4) + "░" * (25 - int(pct // 4))
+                print(f"\r  {C}[{bar}] {pct:.0f}%{R}", end="", flush=True)
 
         elapsed = time.time() - t0
         print(f"\n  {G}✓ Done!{R} {DIM}({fmt(elapsed)}){R}\n")
 
-        # ── Step 5: post-process ──
+        # ── Step 6: post-process ──
         text = clean_text(" ".join(results))
         text = fuzzy_correct(text, multi_word, single_word, single_keys)
 
@@ -460,12 +528,20 @@ def main():
         with open(out, "w", encoding="utf-8") as f:
             f.write(text)
         print(f"  {G}💾 Saved to:{R} {out}\n")
-        print(f"  {DIM}Audio: {fmt(total_dur)} | Speech: {fmt(speech_dur)} | "
-              f"Segments: {len(segments)} | Time: {fmt(elapsed)}{R}\n")
+        print(
+            f"  {DIM}Audio: {fmt(total_dur)} | Speech: {fmt(speech_dur)} | "
+            f"Segments: {len(segments)} | Time: {fmt(elapsed)}{R}\n"
+        )
     finally:
-        if os.path.exists(wav_path):
+        if wav_path and os.path.exists(wav_path):
             os.unlink(wav_path)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except Exception as e:  # friendly one-line error instead of a raw traceback
+        print(f"{RED}✗ Error: {e}{R}")
+        sys.exit(1)
