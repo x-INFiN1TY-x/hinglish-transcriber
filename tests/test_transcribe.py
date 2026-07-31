@@ -8,6 +8,7 @@ exercised separately by the end-to-end smoke test (see tests/README or CI).
 
 Run with:  python3 -m pytest -q
 """
+
 import json
 
 import pytest
@@ -81,7 +82,10 @@ def test_merge_close_segments_are_joined():
 
 def test_merge_large_gap_kept_separate():
     # gap = 1.875s (>1.5) -> keep separate
-    assert t.merge_segments([(0, 16000), (46000, 62000)]) == [(0, 16000), (46000, 62000)]
+    assert t.merge_segments([(0, 16000), (46000, 62000)]) == [
+        (0, 16000),
+        (46000, 62000),
+    ]
 
 
 def test_merge_duration_cap_kept_separate():
@@ -181,6 +185,15 @@ def test_fmt_minutes_and_seconds():
 # smoke — public callables exist
 # ─────────────────────────────────────────────────────────────────────────────
 def test_public_functions_exist():
-    for fn in ("pick_device", "preprocess_audio", "vad_segment", "merge_segments",
-               "fuzzy_correct", "clean_text", "load_corrections", "pick_file", "main"):
+    for fn in (
+        "pick_device",
+        "preprocess_audio",
+        "vad_segment",
+        "merge_segments",
+        "fuzzy_correct",
+        "clean_text",
+        "load_corrections",
+        "pick_file",
+        "main",
+    ):
         assert callable(getattr(t, fn))

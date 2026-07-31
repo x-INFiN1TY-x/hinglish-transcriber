@@ -31,6 +31,7 @@ This project transcribes Hinglish audio to **Roman-script text** (e.g., *"toh ba
 - **Fast** — empirically ~6× faster than real-time on Apple Silicon (fp32/MPS); CUDA fp16 is 2–3× faster still
 - **Domain-tunable** — supply your own prompt and phonetic correction dictionary to nail your jargon
 - **Multiple launchers** — CLI, bash wrapper, Windows `.bat`, macOS drag-and-drop droplet
+- **Daemon mode** — optional resident server loads the model once for fast repeated transcription (see [docs/DAEMON.md](docs/DAEMON.md))
 - **Distilled decoder** — the model's 4-layer decoder (vs 32 in full large-v3) gives nearly full accuracy at a fraction of the decoding time
 - **VAD-first** — silence is detected and skipped entirely, so a 13m 20s recording with 7m 34s of speech costs only ~74 seconds of GPU/CPU time
 

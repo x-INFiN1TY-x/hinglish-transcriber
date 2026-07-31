@@ -6,9 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### Added
-- **Test suite** (`tests/test_transcribe.py`) — 24 pytest unit tests covering
-  device/dtype resolution, VAD segment merging, fuzzy correction, text cleanup,
-  correction-dictionary loading, and duration formatting.
+- **Persistent daemon mode** (`server.py` + `client.py` + `protocol.py`) — loads
+  the Whisper model **once** and serves jobs over a token-authenticated,
+  loopback-only (`127.0.0.1`) socket, eliminating the per-run model reload.
+  `client.py transcribe` auto-detects a running daemon and falls back to
+  in-process one-shot otherwise. See `docs/DAEMON.md`. Implements the design
+  agreed when resolving the LLD's CRITICAL blockers (synchronous connection-
+  scoped delivery, path allowlist, bounded queue → BUSY, token auth).
+- **`engine.py`** — reusable, model-resident `TranscriberEngine` extracted from
+  `transcribe.py`; both the CLI and the daemon share one orchestration (lazy
+  model load preserves the empty-VAD skip for the one-shot CLI).
+- **Test suite** (`tests/`) — 46 pytest tests: engine helpers, the wire protocol
+  (codec/validation/framing), and the daemon (auth, path allowlist, version
+  rejection, BUSY backpressure, shutdown) using a model-free FakeEngine.
 - **Continuous integration** (`.github/workflows/ci.yml`) — cross-platform test
   matrix (Ubuntu / macOS / Windows × Python 3.9 & 3.12) plus a `black` lint job.
 - `requirements-dev.txt` for development/test dependencies.

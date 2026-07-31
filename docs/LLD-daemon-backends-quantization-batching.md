@@ -1293,3 +1293,43 @@ All existing invocations (`python transcribe.py audio.m4a`, `python transcribe.p
 | 5 | Is `linux/aarch64` + CUDA (NVIDIA Jetson) a target? Current matrix excludes it. | Platform | Would require CUDA arm64 wheel verification for ctranslate2 |
 | 6 | Should the daemon support named-pipe transport on Windows as a future improvement? | P4+ | Low priority; TCP loopback is sufficient for all current use cases |
 | 7 | Output formats beyond `.txt` (`.srt`, `.vtt`, `.json`)? | Feature | `formats` field in `TranscriptionConfig` is reserved; implementation deferred |
+
+
+---
+
+# Addendum — CRITICAL Blockers Resolved & Daemon Implemented (2026-07-31)
+
+The three CRITICAL blockers from the LLD review were resolved and the daemon
+(feature 2) was implemented and verified. faster-whisper/CTranslate2 (feature 3),
+batching (feature 4), and the `--dtype int8` path (feature 5) remain future work
+per the phasing plan; the daemon runs on the existing transformers engine.
+
+## Blocker resolutions
+
+**C-1 & C-2 — response delivery (were coupled).** Chose the **synchronous,
+connection-scoped** model over async ack/poll or streaming. Each accepted
+connection is handled by its own thread; a transcribe request becomes a `Job`
+carrying a **private `result_queue`** (never the raw socket). The single worker
+thread — sole owner of the resident model — puts the result on that queue and
+the acceptor writes it back to its own socket. Sockets never cross threads, no
+job-id registry is needed, and back-pressure is natural. This simultaneously
+fixes **H-4**: the acceptor uses `work_queue.put_nowait()` on a bounded
+`queue.Queue(maxsize=N)`; `queue.Full` → `BUSY` (atomic, no TOCTOU).
+
+**C-3 — path traversal.** Requested paths are `realpath`-resolved, must be an
+existing regular file, and must sit under an **allowlist** (the user's home dir
+by default, extended with `--allow-dir`). Combined with loopback-only bind +
+token auth. Documented threat model: same-user process → defence-in-depth.
+
+## Folded HIGH / MEDIUM fixes
+- **H-2** pid/port/token files written *after* bind, *before* warmup; readiness = files present **and** `ping` succeeds.
+- **H-3** graceful shutdown: stop accepting (close listener), drain queue, join worker, remove state files.
+- **H-5** per-connection `recv` timeout (30 s) + 1 MB request cap → `proto_error`.
+- **M-4** protocol is versioned; `v != 1` → `unsupported_version`.
+- **M-6** preferred port 18764, else ephemeral; the *actual* `getsockname()` port is written (race-free).
+- **Auth** `secrets.token_hex(32)`, stored `0600`, compared with `hmac.compare_digest`; bind `127.0.0.1` only.
+
+## Implementation & verification
+- New modules: `protocol.py` (versioned JSON-lines codec + validation + framed read), `server.py` (`TranscriptionServer`), `client.py` (daemon-aware CLI with torch-free fast path + one-shot fallback), and `engine.py` (`TranscriberEngine`: load once, transcribe many; lazy load preserves the empty-VAD skip for the one-shot CLI).
+- **Tests:** 46 pass (24 engine, 13 protocol, 9 daemon-with-FakeEngine covering auth, allowlist, version, BUSY saturation, shutdown).
+- **Live smoke:** model warmed once (~13 s), then two jobs served at ~2.9 s each with **no per-request reload**; clean shutdown + state cleanup.
