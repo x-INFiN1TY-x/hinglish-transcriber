@@ -77,7 +77,8 @@ See the [Installation](#installation) section for detailed, per-platform setup i
    - [macOS Droplet](#macos-droplet)
    - [Wrapper Scripts](#wrapper-scripts)
    - [Expected Console Output](#expected-console-output)
-6. [Configuration](#configuration)
+6. [Daemon Mode](#daemon-mode-fast-repeated-transcription)
+7. [Configuration](#configuration)
 7. [Hardware Requirements](#hardware-requirements)
 8. [Performance](#performance)
 9. [Accuracy & Limitations](#accuracy--limitations)
@@ -171,14 +172,19 @@ Key decode parameters and their rationale:
 ```mermaid
 flowchart TD
     subgraph Launchers
-        A[CLI direct]
+        A[CLI transcribe.py]
         B[transcribe-wrapper.sh]
         C[transcribe.bat]
         D[Droplet.app]
+        J[client.py]
     end
 
-    subgraph Engine
-        E[transcribe.py]
+    subgraph Daemon
+        S[server.py]
+    end
+
+    subgraph Core
+        E[engine.py TranscriberEngine]
     end
 
     subgraph Dependencies
@@ -191,9 +197,11 @@ flowchart TD
     OUT[output .txt file]
 
     A --> E
-    B --> E
-    C --> E
-    D --> B --> E
+    B --> A
+    C --> A
+    D --> B
+    J --> S
+    S --> E
 
     E --> F
     E --> G
@@ -694,6 +702,31 @@ update kar diya. Pull request merge ho gaya tha kal raat ko...
 
 ---
 
+## Daemon Mode (fast repeated transcription)
+
+A one-shot `transcribe.py` run reloads the model (~10 s) every time. For batch or
+repeated transcription, run the **daemon** — it loads the model once and serves
+jobs over a token-authenticated, loopback-only (`127.0.0.1`) socket. Full guide:
+[docs/DAEMON.md](docs/DAEMON.md).
+
+```bash
+# Start the daemon (loads the model once, stays resident)
+python client.py serve            # optional: --device cpu  --allow-dir ~/recordings
+
+# Transcribe as many files as you like — each reuses the resident model:
+python client.py transcribe ~/recordings/meeting1.m4a
+python client.py transcribe ~/recordings/meeting2.m4a
+
+# Health / stop
+python client.py status
+python client.py stop
+```
+
+`client.py transcribe` auto-detects a running daemon and falls back to in-process
+one-shot if none is running (force one-shot with `--no-daemon`).
+
+---
+
 ## Configuration
 
 ### Domain Prompt
@@ -936,7 +969,7 @@ Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Items are roug
 | 🔴 High | **fp16/int8 quantization flag** (`--dtype fp16\|int8`) | Low | Halves memory on MPS; enables GPU inference on 4 GB VRAM; unblocks 8 GB Mac users |
 | 🔴 High | **Batched multi-segment inference** (process N segments per `generate()` call) | Medium | 2–4× throughput improvement, especially on CUDA with padding |
 | 🔴 High | **faster-whisper / CTranslate2 CPU backend** | Medium | Makes CPU transcription viable (2–4× faster than HF transformers on CPU, int8 quantization) |
-| 🔴 High | **Persistent server/daemon mode** (load model once, accept jobs via socket/stdin) | Medium | Eliminates the 8s model reload cost for batch/repeated use |
+| ✅ Done | **Persistent server/daemon mode** — loads the model once, serves jobs over a token-auth loopback socket (see [docs/DAEMON.md](docs/DAEMON.md)) | Medium | Eliminates the ~10 s model reload for batch/repeated use |
 | 🟡 Med | **SRT/VTT subtitle export + JSON timestamped output** | Low | `return_timestamps=True` already gives timestamps; just needs a formatter |
 | 🟡 Med | **Whole-directory batch mode** (transcribe all audio files in a folder unattended) | Low | Useful for bulk processing of recordings archives |
 | 🟡 Med | **Language auto-detect toggle** (currently hardcoded `language='hi'`) | Low | Lets the model handle purely English or other Indian language recordings |
@@ -946,7 +979,7 @@ Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Items are roug
 | 🟢 Low | **Speaker diarization** (who said what) | High | Requires pyannote or similar; adds significant complexity and a separate model |
 | 🟢 Low | **GUI / Gradio web UI** | Medium | Lowers barrier for non-technical users |
 | 🟢 Low | **pip packaging + console entry point + Dockerfile** | Medium | `pip install hinglish-transcriber` and `hinglish-transcribe audio.m4a` |
-| 🟢 Low | **Unit tests + GitHub Actions CI** | Medium | Currently no automated tests; adds maintainability confidence |
+| ✅ Done | **Unit tests + GitHub Actions CI** — 46 pytest tests + cross-platform CI matrix | Medium | Automated regression safety |
 | 🟢 Low | **Streaming / real-time mode** (transcribe microphone input live) | High | Requires VAD-in-loop architecture; significant redesign |
 | 🟢 Low | **Config file support** (TOML/YAML instead of CLI flags) | Low | Convenience for users with a fixed setup |
 
@@ -956,16 +989,31 @@ Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Items are roug
 
 ```text
 hinglish-transcriber/
-├── transcribe.py                  # Main engine — the entire pipeline in one file
-├── requirements.txt               # Python dependencies (install PyTorch separately first)
+├── transcribe.py                  # One-shot CLI (thin wrapper over engine.py)
+├── engine.py                      # Reusable pipeline + model-resident TranscriberEngine
+├── protocol.py                    # Daemon wire protocol (JSON-lines codec + validation)
+├── server.py                      # Persistent transcription daemon
+├── client.py                      # Daemon-aware CLI (serve / transcribe / status / stop)
+├── requirements.txt               # Runtime dependencies (install PyTorch separately first)
+├── requirements-dev.txt           # Dev/test dependencies (pytest, black)
 ├── corrections.example.json       # Example phonetic correction dictionary (copy → corrections.json)
 ├── .gitignore                     # Blocks committing audio, transcripts, logs, model weights
 ├── LICENSE                        # MIT license for this code
 ├── CONTRIBUTING.md                # Contribution guidelines and ground rules
-└── scripts/
-    ├── transcribe-wrapper.sh      # macOS/Linux convenience launcher (notification + auto-open)
-    ├── transcribe.bat             # Windows convenience launcher
-    └── hinglish-transcriber-droplet.applescript  # macOS drag-and-drop droplet source
+├── CHANGELOG.md                   # Notable changes
+├── scripts/
+│   ├── transcribe-wrapper.sh      # macOS/Linux convenience launcher (notification + auto-open)
+│   ├── transcribe.bat             # Windows convenience launcher
+│   └── hinglish-transcriber-droplet.applescript  # macOS drag-and-drop droplet source
+├── tests/                         # pytest suite (engine + protocol + daemon)
+│   ├── test_transcribe.py
+│   ├── test_protocol.py
+│   └── test_server.py
+├── docs/
+│   ├── DAEMON.md                  # Daemon mode guide
+│   ├── CODE-REVIEW.md             # Code-review report
+│   └── LLD-daemon-backends-quantization-batching.md  # Low-level design
+└── .github/workflows/ci.yml       # CI: cross-platform tests + black lint
 ```
 
 **Files NOT in the repo (by design):**

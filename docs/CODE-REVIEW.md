@@ -4,6 +4,8 @@
 **Subject:** `transcribe.py` (engine) + launcher scripts + the daemon/backends LLD
 **Verdict:** ✅ Shipped code is production-ready after this pass. ⚠️ The daemon LLD is *not* implementation-ready (3 design blockers — deferred to design).
 
+> **Update (post-review):** The 3 CRITICAL LLD blockers were subsequently **resolved** and the persistent daemon was **implemented and tested** (test suite now 46 passing). See the "Blockers Resolved" addendum in the [LLD](LLD-daemon-backends-quantization-batching.md) and the [daemon guide](DAEMON.md).
+
 ---
 
 ## Methodology
