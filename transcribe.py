@@ -22,7 +22,9 @@ import os
 import sys
 import time
 
-import torch  # re-exported so `transcribe.torch` remains available to callers/tests
+import torch  # noqa: F401  (re-exported so `transcribe.torch` stays available to tests)
+
+import formats
 
 # Re-export the engine's public helpers + constants so that `import transcribe`
 # continues to expose them (backward compatibility for tests and any importers).
@@ -167,7 +169,18 @@ def main():
         "--prompt", default=None, help="Domain prompt string, or path to a .txt file."
     )
     parser.add_argument("--output", default=None, help="Output .txt path.")
+    parser.add_argument(
+        "--format",
+        default="txt",
+        help="Comma-separated output formats: txt,srt,vtt,json (default: txt).",
+    )
     args = parser.parse_args()
+
+    try:
+        output_formats = formats.parse_formats(args.format)
+    except ValueError as e:
+        print(f"{RED}✗ {e}{R}")
+        sys.exit(1)
 
     # Resolve the domain prompt (inline string or path to a .txt file).
     prompt = None
@@ -197,6 +210,7 @@ def main():
             output=args.output,
             emit=_make_emitter(state),
             progress_cb=_progress,
+            output_formats=output_formats,
         )
     except ModelLoadError as e:
         print(f"{RED}✗ {e}{R}")
@@ -211,7 +225,8 @@ def main():
     print(f"{C}{'─' * 50}{R}")
     print(f"{B}{result['text']}{R}")
     print(f"{C}{'─' * 50}{R}\n")
-    print(f"  {G}💾 Saved to:{R} {result['output_path']}\n")
+    saved = result.get("output_paths") or [result.get("output_path")]
+    print(f"  {G}💾 Saved to:{R} {', '.join(p for p in saved if p)}\n")
     print(
         f"  {DIM}Audio: {fmt(result['audio_dur'])} | Speech: {fmt(result['speech_dur'])} | "
         f"Segments: {result['n_segments']} | Time: {fmt(t['total'])}{R}\n"

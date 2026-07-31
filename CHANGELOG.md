@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### Added
+- **SRT/VTT/JSON export** (`formats.py` + `--format txt,srt,vtt,json` on the CLI
+  and daemon) — per-segment timestamps written as subtitles or JSON.
+- **Expanded test suite → 62 tests** with property-based (Hypothesis), golden-file,
+  and fuzz tests; added `ruff`, `bandit`, and `pytest-cov` to dev tooling + CI
+  (see `docs/TESTING.md`). Fuzz-testing caught a NaN/Inf crash in the timestamp
+  formatter before it shipped.
+- **Investigated a faster-whisper / CTranslate2 backend** — conversion succeeds
+  but this model yields unusable output (Devanagari gibberish + NaN features)
+  through CTranslate2, so it was **not** shipped; `transformers` remains the
+  supported path. See the Roadmap note in the README.
 - **Persistent daemon mode** (`server.py` + `client.py` + `protocol.py`) — loads
   the Whisper model **once** and serves jobs over a token-authenticated,
   loopback-only (`127.0.0.1`) socket, eliminating the per-run model reload.

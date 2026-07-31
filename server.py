@@ -36,8 +36,8 @@ import signal
 import socket
 import sys
 import threading
-import time
 
+import formats
 import protocol as P
 from engine import DEFAULT_MODEL_ID, ModelLoadError, TranscriberEngine
 
@@ -173,6 +173,7 @@ class TranscriptionServer:
                     job.path,
                     output=job.options.get("output"),
                     prompt=job.options.get("prompt"),
+                    output_formats=formats.parse_formats(job.options.get("formats")),
                 )
                 job.result_queue.put(("ok", result))
             except Exception as e:  # deliver failure to the waiting acceptor
@@ -261,6 +262,7 @@ class TranscriptionServer:
                     segments=payload["segments"],
                     timing=payload["timing"],
                     output_path=payload["output_path"],
+                    output_paths=payload.get("output_paths"),
                     n_segments=payload["n_segments"],
                 ),
             )

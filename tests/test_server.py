@@ -9,7 +9,6 @@ import socket
 import threading
 import time
 
-import pytest
 
 import protocol as P
 import server
@@ -33,17 +32,19 @@ class FakeEngine:
     def load(self):
         self._loaded = True
 
-    def transcribe(self, path, output=None, prompt=None):
+    def transcribe(self, path, output=None, prompt=None, output_formats=("txt",)):
         if self.gate is not None:
             self.gate.wait(timeout=10)
         self.calls.append(path)
+        out = output or (os.path.splitext(path)[0] + ".txt")
         return {
             "text": "hello world",
             "segments": [{"start": 0.0, "end": 1.0, "text": "hello world"}],
             "n_segments": 1,
             "audio_dur": 1.0,
             "speech_dur": 1.0,
-            "output_path": output or (os.path.splitext(path)[0] + ".txt"),
+            "output_path": out,
+            "output_paths": [out],
             "timing": {"total": 0.01},
         }
 

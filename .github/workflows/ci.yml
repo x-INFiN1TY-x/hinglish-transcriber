@@ -41,12 +41,14 @@ jobs:
         run: python -m pytest -q
 
   lint:
-    name: lint (black)
+    name: lint + security
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install black
-      - run: black --check transcribe.py tests
+      - run: pip install black ruff bandit
+      - run: black --check .
+      - run: ruff check --select F,E9 .
+      - run: bandit -r . -x ./tests -ll

@@ -45,3 +45,11 @@ transcriber-log.txt
 corrections.json
 corrections.local.json
 prompt.txt
+
+# ─── Test / coverage caches ────────────────────────────────────────────────
+.coverage
+.coverage.*
+htmlcov/
+.pytest_cache/
+.hypothesis/
+.ruff_cache/

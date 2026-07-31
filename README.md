@@ -805,6 +805,20 @@ Both lowercase and UPPERCASE extensions are recognized when scanning a directory
 
 ---
 
+### Output formats
+
+By default a `.txt` transcript is written next to the audio. Request more formats
+with `--format` (comma-separated: `txt`, `srt`, `vtt`, `json`):
+
+```bash
+python transcribe.py meeting.m4a --format txt,srt,vtt,json
+```
+
+- **srt / vtt** — subtitles with per-segment timestamps
+- **json** — `{text, segments:[{start,end,text}], timing, ...}` for programmatic use
+
+---
+
 ## Hardware Requirements
 
 ### Memory Math Basis
@@ -966,11 +980,11 @@ Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Items are roug
 
 | Priority | Item | Effort | Benefit |
 |---|---|---|---|
-| 🔴 High | **fp16/int8 quantization flag** (`--dtype fp16\|int8`) | Low | Halves memory on MPS; enables GPU inference on 4 GB VRAM; unblocks 8 GB Mac users |
+| 🔴 High | **fp16/int8 quantization flag** (`--dtype fp16\|int8`) | Low | fp16 on CUDA is viable; portable int8 depends on the CTranslate2 backend (⛔ blocked, see note) |
 | 🔴 High | **Batched multi-segment inference** (process N segments per `generate()` call) | Medium | 2–4× throughput improvement, especially on CUDA with padding |
-| 🔴 High | **faster-whisper / CTranslate2 CPU backend** | Medium | Makes CPU transcription viable (2–4× faster than HF transformers on CPU, int8 quantization) |
+| ⛔ Blocked | **faster-whisper / CTranslate2 CPU backend** — *attempted; see note below* | Medium | Would speed up CPU, but this specific model is incompatible |
 | ✅ Done | **Persistent server/daemon mode** — loads the model once, serves jobs over a token-auth loopback socket (see [docs/DAEMON.md](docs/DAEMON.md)) | Medium | Eliminates the ~10 s model reload for batch/repeated use |
-| 🟡 Med | **SRT/VTT subtitle export + JSON timestamped output** | Low | `return_timestamps=True` already gives timestamps; just needs a formatter |
+| ✅ Done | **SRT/VTT subtitle export + JSON timestamped output** — `--format txt,srt,vtt,json` | Low | Per-segment timestamps written as subtitles/JSON |
 | 🟡 Med | **Whole-directory batch mode** (transcribe all audio files in a folder unattended) | Low | Useful for bulk processing of recordings archives |
 | 🟡 Med | **Language auto-detect toggle** (currently hardcoded `language='hi'`) | Low | Lets the model handle purely English or other Indian language recordings |
 | 🟡 Med | **Structured logging + robust error handling** (per-segment error recovery, log file) | Medium | Currently a single crash aborts the run; better to skip bad segments and continue |
@@ -985,6 +999,17 @@ Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Items are roug
 
 ---
 
+> **Note on the faster-whisper / CTranslate2 backend (⛔ blocked):** This was
+> attempted (it would speed up CPU transcription and unlock portable int8).
+> CTranslate2 *conversion* of `Whisper-Hindi2Hinglish-Apex` succeeds, but
+> transcription through faster-whisper produces **garbage output** — Devanagari
+> gibberish instead of Roman Hinglish, plus NaN warnings in the feature
+> extractor — in **both int8 and float32**. The model's distilled decoder +
+> Roman-output fine-tuning does not transfer to the CTranslate2 decoding path.
+> The Hugging Face `transformers` backend remains the supported, quality path.
+
+---
+
 ## Project Structure
 
 ```text
@@ -994,6 +1019,7 @@ hinglish-transcriber/
 ├── protocol.py                    # Daemon wire protocol (JSON-lines codec + validation)
 ├── server.py                      # Persistent transcription daemon
 ├── client.py                      # Daemon-aware CLI (serve / transcribe / status / stop)
+├── formats.py                     # SRT / VTT / JSON / TXT output formatters
 ├── requirements.txt               # Runtime dependencies (install PyTorch separately first)
 ├── requirements-dev.txt           # Dev/test dependencies (pytest, black)
 ├── corrections.example.json       # Example phonetic correction dictionary (copy → corrections.json)
@@ -1005,12 +1031,15 @@ hinglish-transcriber/
 │   ├── transcribe-wrapper.sh      # macOS/Linux convenience launcher (notification + auto-open)
 │   ├── transcribe.bat             # Windows convenience launcher
 │   └── hinglish-transcriber-droplet.applescript  # macOS drag-and-drop droplet source
-├── tests/                         # pytest suite (engine + protocol + daemon)
+├── tests/                         # pytest suite (engine + protocol + daemon + formats)
 │   ├── test_transcribe.py
 │   ├── test_protocol.py
-│   └── test_server.py
+│   ├── test_server.py
+│   ├── test_formats.py
+│   └── test_properties.py
 ├── docs/
 │   ├── DAEMON.md                  # Daemon mode guide
+│   ├── TESTING.md                 # Testing strategy
 │   ├── CODE-REVIEW.md             # Code-review report
 │   └── LLD-daemon-backends-quantization-batching.md  # Low-level design
 └── .github/workflows/ci.yml       # CI: cross-platform tests + black lint

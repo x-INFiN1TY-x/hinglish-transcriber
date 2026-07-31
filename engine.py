@@ -20,7 +20,6 @@ Design notes:
 License: MIT (this code).  Model: Apache-2.0 (Oriserve/Whisper-Hindi2Hinglish-Apex).
 """
 
-import glob
 import json
 import os
 import re
@@ -38,6 +37,8 @@ import torch
 from rapidfuzz import fuzz
 from silero_vad import get_speech_timestamps, load_silero_vad, read_audio
 from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
+
+import formats  # local module (pure, stdlib-only)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Terminal colours (ANSI). Used only by the small error message in pick_device;
@@ -302,8 +303,10 @@ class TranscriberEngine:
         if self.loaded:
             return
         try:
-            self._processor = AutoProcessor.from_pretrained(self.model_id)
-            self._model = AutoModelForSpeechSeq2Seq.from_pretrained(
+            # nosec B615: model id is user-configurable via --model; a fixed
+            # revision pin is intentionally not applied so users can pick models.
+            self._processor = AutoProcessor.from_pretrained(self.model_id)  # nosec B615
+            self._model = AutoModelForSpeechSeq2Seq.from_pretrained(  # nosec B615
                 self.model_id,
                 torch_dtype=self.dtype,
                 low_cpu_mem_usage=True,
@@ -324,7 +327,13 @@ class TranscriberEngine:
         )
 
     def transcribe(
-        self, audio_path, output=None, prompt=None, emit=None, progress_cb=None
+        self,
+        audio_path,
+        output=None,
+        prompt=None,
+        emit=None,
+        progress_cb=None,
+        output_formats=("txt",),
     ):
         """Transcribe a single audio file. Returns a result dict.
 
@@ -354,23 +363,24 @@ class TranscriberEngine:
             speech_dur = sum((e - s) for s, e in segments) / 16000
             emit("segmented", n=len(segments), speech=speech_dur, total=total_dur)
 
-            out_path = output or (os.path.splitext(audio_path)[0] + ".txt")
-
-            # No speech → write empty transcript, skip model load entirely.
+            # No speech → write empty transcript(s), skip model load entirely.
             if not segments:
-                with open(out_path, "w", encoding="utf-8") as f:
-                    f.write("")
-                emit("no_speech", output=out_path)
                 timing["total"] = time.time() - t_all
-                return {
+                result = {
                     "text": "",
                     "segments": [],
                     "n_segments": 0,
                     "audio_dur": total_dur,
                     "speech_dur": 0.0,
-                    "output_path": out_path,
                     "timing": timing,
                 }
+                written = formats.write_outputs(
+                    result, audio_path, output_formats, txt_output=output
+                )
+                result["output_path"] = written[0] if written else None
+                result["output_paths"] = written
+                emit("no_speech", output=result["output_path"])
+                return result
 
             # Step 4 — lazy model load (idempotent; a warmed daemon skips this)
             t0 = time.time()
@@ -427,19 +437,22 @@ class TranscriberEngine:
             text = clean_text(" ".join(results))
             text = fuzzy_correct(text, multi_word, single_word, single_keys)
 
-            with open(out_path, "w", encoding="utf-8") as f:
-                f.write(text)
             timing["total"] = time.time() - t_all
-            emit("result", text=text, output=out_path)
-            return {
+            result = {
                 "text": text,
                 "segments": seg_out,
                 "n_segments": len(segments),
                 "audio_dur": total_dur,
                 "speech_dur": speech_dur,
-                "output_path": out_path,
                 "timing": timing,
             }
+            written = formats.write_outputs(
+                result, audio_path, output_formats, txt_output=output
+            )
+            result["output_path"] = written[0] if written else None
+            result["output_paths"] = written
+            emit("result", text=text, output=result["output_path"])
+            return result
         finally:
             if wav_path and os.path.exists(wav_path):
                 os.unlink(wav_path)

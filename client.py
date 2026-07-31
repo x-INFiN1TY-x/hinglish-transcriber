@@ -20,6 +20,7 @@ import os
 import socket
 import sys
 
+import formats
 import protocol as P
 
 _RESP_MAX_BYTES = 16_000_000  # transcripts can be large; allow generous responses
@@ -62,8 +63,11 @@ def _print_result(resp):
     """Render a daemon transcribe response for the terminal."""
     if resp.get("status") == P.STATUS_OK:
         print(resp.get("text", ""))
-        if resp.get("output_path"):
-            print(f"[saved] {resp['output_path']}", file=sys.stderr)
+        saved = resp.get("output_paths") or (
+            [resp["output_path"]] if resp.get("output_path") else []
+        )
+        if saved:
+            print(f"[saved] {', '.join(saved)}", file=sys.stderr)
         return 0
     if resp.get("status") == P.STATUS_BUSY:
         print("daemon busy; try again shortly", file=sys.stderr)
@@ -83,6 +87,7 @@ def cmd_transcribe(args):
         options["output"] = os.path.abspath(os.path.expanduser(args.output))
     if args.prompt:
         options["prompt"] = args.prompt
+    options["formats"] = args.format
 
     if not args.no_daemon and is_running():
         port, token = _conn_info()
@@ -101,7 +106,11 @@ def cmd_transcribe(args):
         engine = TranscriberEngine(
             device=args.device, prompt=args.prompt, corrections_path=args.corrections
         )
-        result = engine.transcribe(path, output=options.get("output"))
+        result = engine.transcribe(
+            path,
+            output=options.get("output"),
+            output_formats=formats.parse_formats(args.format),
+        )
     except ModelLoadError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -156,6 +165,9 @@ def build_parser():
     t.add_argument("audio")
     t.add_argument(
         "--no-daemon", action="store_true", help="Force in-process one-shot."
+    )
+    t.add_argument(
+        "--format", default="txt", help="Output formats: txt,srt,vtt,json (comma-sep)."
     )
     t.add_argument("--device", default="auto", choices=["auto", "cuda", "mps", "cpu"])
     t.add_argument("--prompt", default=None)
