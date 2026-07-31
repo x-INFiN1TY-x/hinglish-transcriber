@@ -395,7 +395,7 @@ python3 --version   # needs 3.9+; author runs 3.9.6
 brew install ffmpeg
 
 # 3. Clone the repo and enter it
-git clone https://github.com/YOUR_USERNAME/hinglish-transcriber.git
+git clone https://github.com/x-INFiN1TY-x/hinglish-transcriber.git
 cd hinglish-transcriber
 
 # 4. Create a virtual environment
@@ -433,7 +433,7 @@ sudo apt update && sudo apt install -y ffmpeg
 # (Fedora/RHEL: sudo dnf install ffmpeg)
 
 # 3. Clone and enter
-git clone https://github.com/YOUR_USERNAME/hinglish-transcriber.git
+git clone https://github.com/x-INFiN1TY-x/hinglish-transcriber.git
 cd hinglish-transcriber
 
 # 4. Create venv
@@ -490,7 +490,7 @@ winget install Gyan.FFmpeg
 REM   or:  choco install ffmpeg
 
 REM 3. Clone and enter
-git clone https://github.com/YOUR_USERNAME/hinglish-transcriber.git
+git clone https://github.com/x-INFiN1TY-x/hinglish-transcriber.git
 cd hinglish-transcriber
 
 REM 4. Create venv
@@ -918,8 +918,8 @@ Device: Apple Silicon (M1 Pro/M2 class assumed), fp32/MPS.
 > - **Low memory / slow machine:** Add `--device cpu` to avoid GPU OOM. On CPU, the transcription will be slower but will always complete.
 > - **Speed on CUDA:** fp16 is used automatically on CUDA. Ensure your CUDA drivers are current — older drivers miss kernel optimizations worth 5–15% throughput.
 > - **Speed on Apple Silicon:** The current code uses fp32 on MPS. fp16 on MPS has known stability issues with Whisper, but switching to fp16 would halve memory pressure and give a 1.5–2× speedup (see [Roadmap](#roadmap)).
-> - **Batch runs:** For multiple files in a directory, run the script once per file. A persistent server mode to avoid per-run model reload is on the roadmap.
-> - **Model reload cost:** Loading the model takes ~8 seconds per run (after first download). This is fixed overhead; it amortizes quickly on long recordings but is painful for many short ones.
+> - **Batch runs:** For many files, use [Daemon Mode](#daemon-mode-fast-repeated-transcription) — start the daemon once and it keeps the model resident, so every file after the first skips the model-load cost.
+> - **Model reload cost:** A one-shot run loads the model (~8 s) each time. For many short files this fixed overhead dominates — run the [daemon](#daemon-mode-fast-repeated-transcription) to pay it only once.
 
 ---
 
