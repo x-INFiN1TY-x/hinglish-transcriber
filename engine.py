@@ -24,8 +24,10 @@ import dataclasses
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
+import wave
 import time
 import warnings
 from dataclasses import dataclass, field
@@ -37,7 +39,7 @@ warnings.filterwarnings("ignore", category=FutureWarning)
 import numpy as np
 import torch
 from rapidfuzz import fuzz
-from silero_vad import get_speech_timestamps, load_silero_vad, read_audio
+from silero_vad import get_speech_timestamps, load_silero_vad
 from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
 
 import formats  # local module (pure, stdlib-only)
@@ -244,7 +246,7 @@ def preprocess_audio(path):
     try:
         subprocess.run(
             [
-                "ffmpeg",
+                ffmpeg_exe(),
                 "-y",
                 "-i",
                 path,
@@ -267,6 +269,41 @@ def preprocess_audio(path):
     return tmp
 
 
+def ffmpeg_exe():
+    """Path to an ffmpeg binary: $HT_FFMPEG, then PATH, then imageio-ffmpeg.
+
+    The one-step macOS installer ships ffmpeg via the imageio-ffmpeg wheel, so a
+    fresh Mac needs no Homebrew.
+    """
+    exe = os.environ.get("HT_FFMPEG") or shutil.which("ffmpeg")
+    if exe:
+        return exe
+    try:
+        import imageio_ffmpeg
+
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception as e:  # noqa: BLE001 — any failure means "not available"
+        raise FileNotFoundError(
+            "ffmpeg not found: install ffmpeg (e.g. brew install ffmpeg) or the "
+            "imageio-ffmpeg Python package"
+        ) from e
+
+
+def read_wav_16k_mono(path):
+    """Read the preprocessed 16 kHz mono s16le WAV as a float32 torch tensor.
+
+    Uses the stdlib ``wave`` module instead of torchaudio, whose audio backends
+    differ per install (torchaudio >= 2.9 needs torchcodec + system ffmpeg
+    libraries) — our own ffmpeg step guarantees this exact format.
+    """
+    with wave.open(path, "rb") as w:
+        if (w.getnchannels(), w.getsampwidth(), w.getframerate()) != (1, 2, 16000):
+            raise ValueError(f"{path}: expected 16 kHz mono 16-bit PCM WAV")
+        frames = w.readframes(w.getnframes())
+    pcm = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
+    return torch.from_numpy(pcm)
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Step 2 — Voice Activity Detection (silero-vad)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -277,7 +314,7 @@ def vad_segment(wav_path, max_seg_s=20):
     ~equal chunks so no single Whisper call exceeds the receptive field.
     """
     vad = load_silero_vad()
-    wav = read_audio(wav_path, sampling_rate=16000)
+    wav = read_wav_16k_mono(wav_path)
     stamps = get_speech_timestamps(
         wav,
         vad,

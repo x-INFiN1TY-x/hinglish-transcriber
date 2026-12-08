@@ -160,3 +160,54 @@ def test_en_default_warns_for_non_hinglish_models():
             device="cpu",
             options=engine.PipelineOptions(language="hi"),
         )
+
+
+# ── portability: ffmpeg resolution and native WAV reading ─────────────────────
+def test_ffmpeg_exe_prefers_env_then_path(monkeypatch, tmp_path):
+    monkeypatch.setenv("HT_FFMPEG", "/custom/ffmpeg")
+    assert engine.ffmpeg_exe() == "/custom/ffmpeg"
+    monkeypatch.delenv("HT_FFMPEG")
+    monkeypatch.setattr(engine.shutil, "which", lambda name: "/usr/bin/ffmpeg")
+    assert engine.ffmpeg_exe() == "/usr/bin/ffmpeg"
+
+
+def test_ffmpeg_exe_falls_back_to_imageio(monkeypatch):
+    import sys
+    import types
+
+    monkeypatch.delenv("HT_FFMPEG", raising=False)
+    monkeypatch.setattr(engine.shutil, "which", lambda name: None)
+    fake = types.SimpleNamespace(get_ffmpeg_exe=lambda: "/bundled/ffmpeg")
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", fake)
+    assert engine.ffmpeg_exe() == "/bundled/ffmpeg"
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", None)  # import fails
+    with pytest.raises(FileNotFoundError, match="ffmpeg not found"):
+        engine.ffmpeg_exe()
+
+
+def test_read_wav_16k_mono_roundtrip(tmp_path):
+    import wave
+
+    samples = (np.sin(np.linspace(0, 20, 1600)) * 16000).astype("<i2")
+    p = tmp_path / "a.wav"
+    with wave.open(str(p), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(samples.tobytes())
+    t = engine.read_wav_16k_mono(str(p))
+    assert t.dtype == engine.torch.float32 and t.shape == (1600,)
+    assert np.allclose(t.numpy(), samples / 32768.0)
+
+
+def test_read_wav_rejects_wrong_format(tmp_path):
+    import wave
+
+    p = tmp_path / "b.wav"
+    with wave.open(str(p), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(44100)
+        w.writeframes(b"\x00\x00" * 8)
+    with pytest.raises(ValueError, match="16 kHz mono"):
+        engine.read_wav_16k_mono(str(p))
