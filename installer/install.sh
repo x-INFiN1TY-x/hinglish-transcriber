@@ -36,6 +36,7 @@ UV_VERSION="0.13.13"
 UV_URL="${HT_UV_URL:-https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-aarch64-apple-darwin.tar.gz}"
 UV_SHA256="${HT_UV_SHA256:-9e859ab62a9ad9a37ad8f33bb6982fd1529f1d6cd166355b77eb30fec703a5e5}"
 PY_VERSION="3.12"
+REPO_SLUG="${HT_REPO:-x-INFiN1TY-x/hinglish-transcriber}"
 MODEL_ID="Oriserve/Whisper-Hindi2Hinglish-Apex"
 MODEL_REV="f3214eed20b4e4d4144e739982d911f87b9cb223"
 MIN_FREE_GB="${HT_MIN_FREE_GB:-6}"
@@ -91,7 +92,7 @@ VOICE_MEMOS_OPT=""
 SKIP_MODEL="${HT_SKIP_MODEL:-}"
 ALL=0
 case "${1:-}" in
-    install | repair | doctor | steps | uninstall | where) MODE="$1" && shift ;;
+    install | repair | doctor | steps | uninstall | where | session-begin | session-end) MODE="$1" && shift ;;
     step) MODE="step" && STEP_NAME="${2:?step NAME}" && shift 2 ;;
 esac
 while [ $# -gt 0 ]; do
@@ -109,14 +110,15 @@ done
 [ -t 0 ] || [ -n "${HT_FORCE_INTERACTIVE:-}" ] || [ "$MODE" = "step" ] || INTERACTIVE=0
 
 case "$MODE" in # only modes that change things create folders
-    install | repair | step) mkdir -p "$APP_HOME" "$LOG_DIR" "$CONFIG_DIR" "$STATE_DIR" ;;
+    install | repair | step | session-begin) mkdir -p "$APP_HOME" "$LOG_DIR" "$CONFIG_DIR" "$STATE_DIR" ;;
 esac
 log() { [ -d "$LOG_DIR" ] && echo "$(date '+%Y-%m-%d %H:%M:%S') [$MODE] $*" >>"$LOG"; return 0; }
-say() { echo "$*"; log "$*"; } # user-facing progress line
+progress() { echo "$*"; log "$*"; } # user-facing line. NOT "say": that is a macOS command
 LAST_ERR="$APP_HOME/.last-error"
 fail() { # fail "plain-English reason" — this is what the installer app shows
     log "FAILED: $1"
-    [ -d "$APP_HOME" ] && echo "$1" >"$LAST_ERR"
+    # Keep the FIRST (most specific) reason of this run; later ones are follow-ons.
+    [ -d "$APP_HOME" ] && [ ! -s "$LAST_ERR" ] && echo "$1" >"$LAST_ERR"
     echo "$1" >&2
     return 1
 }
@@ -215,25 +217,43 @@ manifest_of() { # manifest_of DIR — sorted "sha256  path" of the app files
     (cd "$1" && find . -type f ! -path "./.*" ! -path "*/__pycache__/*" ! -path "./tests/*" -print0 |
         LC_ALL=C sort -z | xargs -0 shasum -a 256)
 }
+same_dir() { [ "$(cd "$1" 2>/dev/null && pwd -P)" = "$(cd "$2" 2>/dev/null && pwd -P)" ]; }
 check_code() {
     [ -L "$CURRENT" ] && [ -f "$CURRENT/.installed" ] && [ -f "$CURRENT/.manifest" ] || return 1
-    # Intact (no file changed or missing) and the same version as the source.
-    [ "$(manifest_of "$CURRENT")" = "$(cat "$CURRENT/.manifest")" ] || return 1
-    [ "$(cd "$SRC" && pwd -P)" = "$(cd "$CURRENT" && pwd -P)" ] && return 0
+    # Every listed file intact (extra files such as .DS_Store don't matter)…
+    (cd "$CURRENT" && shasum -a 256 -c --quiet .manifest >/dev/null 2>&1) || return 1
+    # …and the same release as the source being installed.
+    same_dir "$SRC" "$CURRENT" && return 0
     [ "$(manifest_of "$SRC")" = "$(cat "$CURRENT/.manifest")" ]
 }
+valid_version() { printf '%s' "$1" | grep -Eq '^[0-9][0-9A-Za-z._-]*$'; }
+fetch_release_source() { # fetch_release_source VER — pristine source of tag vVER; prints its dir
+    local tmp
+    tmp="$(mktemp -d)"
+    retry 3 curl -fsSL --connect-timeout 20 -o "$tmp/src.tgz" \
+        "https://github.com/$REPO_SLUG/archive/refs/tags/v$1.tar.gz" >>"$LOG" 2>&1 &&
+        tar -xzf "$tmp/src.tgz" -C "$tmp" && ls -d "$tmp"/*/ | head -1
+}
 apply_code() {
-    if [ "$(cd "$SRC" && pwd -P)" = "$(cd "$CURRENT" 2>/dev/null && pwd -P)" ]; then
-        fail "The installed app files are damaged. Please run the Install Hinglish Transcriber app again to restore them."
-        return 1
+    local ver stage src="$SRC"
+    if same_dir "$SRC" "$CURRENT"; then
+        # Repairing from the damaged copy itself: restore that exact release.
+        ver="$(cat "$CURRENT/VERSION" 2>/dev/null)"
+        src=""
+        valid_version "$ver" && src="$(fetch_release_source "$ver")"
+        if [ -z "$src" ] || [ ! -f "$src/installer/install.sh" ]; then
+            fail "Some app files are damaged and could not be restored automatically. Please open the Install Hinglish Transcriber app and choose Repair."
+            return 1
+        fi
+        log "restoring release $ver from GitHub"
     fi
-    local ver stage
-    ver="$(cat "$SRC/VERSION" 2>/dev/null || echo dev)"
+    ver="$(cat "$src/VERSION" 2>/dev/null)"
+    valid_version "$ver" || { fail "The app files to install are incomplete (no valid VERSION)."; return 1; }
     stage="$RELEASES/.$ver.$$"
     mkdir -p "$RELEASES"
     rm -rf "$stage"
     mkdir -p "$stage" &&
-        (cd "$SRC" && find . -type f ! -path "./.*" ! -path "*/__pycache__/*" ! -path "./tests/*" \
+        (cd "$src" && find . -type f ! -path "./.*" ! -path "*/__pycache__/*" ! -path "./tests/*" \
             -print0 | cpio -0pdm "$stage" 2>>"$LOG") ||
         { rm -rf "$stage"; fail "Could not copy the app files."; return 1; }
     xattr -dr com.apple.quarantine "$stage" 2>/dev/null || true
@@ -268,7 +288,7 @@ check_selftest() {
 apply_selftest() {
     local tmp words
     tmp="$(mktemp -d)"
-    say -o "$tmp/test.aiff" "Hello. This is a quick test of the Hinglish transcriber. Theek hai." 2>>"$LOG" ||
+    /usr/bin/say -o "$tmp/test.aiff" "Hello. This is a quick test of the Hinglish transcriber. Theek hai." 2>>"$LOG" ||
         { rm -rf "$tmp"; fail "Could not create the test recording."; return 1; }
     HF_HUB_OFFLINE=1 "$PY" "$CURRENT/transcribe.py" "$tmp/test.aiff" --output "$tmp/out.txt" >>"$LOG" 2>&1
     words="$(wc -w <"$tmp/out.txt" 2>/dev/null | tr -d ' ')"
@@ -285,7 +305,10 @@ check_app() {
 apply_app() {
     local tmp
     tmp="$(mktemp -d)"
-    sed "s|@WRAPPER@|$(as_quote "$WRAPPER" | sed 's/[|&]/\\&/g')|" "$SRC/installer/app/droplet.applescript" >"$tmp/droplet.applescript"
+    # Literal substitution (awk index/substr): no regex or escape processing.
+    W="$(as_quote "$WRAPPER")" awk '{ i = index($0, "@WRAPPER@")
+        if (i) $0 = substr($0, 1, i - 1) ENVIRON["W"] substr($0, i + 9); print }' \
+        "$SRC/installer/app/droplet.applescript" >"$tmp/droplet.applescript"
     rm -rf "$DROPLET_APP"
     mkdir -p "$APPS_DIR"
     osacompile -o "$DROPLET_APP" "$tmp/droplet.applescript" 2>>"$LOG" || { rm -rf "$tmp"; fail "Could not create the app."; return 1; }
@@ -311,12 +334,19 @@ apply_watcher() {
 }
 
 FDA_PANE="x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
-watcher_can_read_voice_memos() { # kick the watcher and look for an access error
-    local mark
-    mark="$(date '+%Y-%m-%d %H:%M:%S')"
+watcher_can_read_voice_memos() { # kick the watcher; require a FRESH positive status
+    local since row i
+    since="$(date +%s)"
     launchctl kickstart "gui/$(id -u)/$WATCH_LABEL" >/dev/null 2>&1 || return 1
-    sleep 4
-    ! awk -v m="$mark" '$0 >= m' "$STATE_DIR/watch.log" 2>/dev/null | grep -q "cannot read import folder"
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do # up to ~24 s (a scan may already be running)
+        sleep 2
+        # import-status lines (written by watch-folder.sh): EPOCH<TAB>ok|denied<TAB>DIR
+        row="$(D="$VOICE_MEMOS" awk -F'\t' '$3 == ENVIRON["D"]' "$STATE_DIR/import-status" 2>/dev/null | tail -1)"
+        [ -n "$row" ] && [ "$(printf '%s' "$row" | cut -f1)" -ge "$since" ] || continue
+        [ "$(printf '%s' "$row" | cut -f2)" = ok ]
+        return
+    done
+    return 1
 }
 check_voicememos() {
     [ "$VOICE_MEMOS_OPT" = "yes" ] || return 0
@@ -326,13 +356,17 @@ apply_voicememos() {
     grep -qF "import_from=$VOICE_MEMOS" "$CONFIG_DIR/watch.conf" 2>/dev/null || apply_watcher || return 1
     watcher_can_read_voice_memos && return 0
     if [ $INTERACTIVE -eq 0 ]; then
-        notify "Voice Memos can't be imported until \"Hinglish Transcriber Watcher\" has Full Disk Access."
+        local stamp="$STATE_DIR/fda-reminded"
+        if [ ! -f "$stamp" ] || [ -n "$(find "$stamp" -mtime +6 2>/dev/null)" ]; then # weekly at most
+            notify "Voice Memos can't be imported until \"Hinglish Transcriber Watcher\" has Full Disk Access."
+            touch "$stamp"
+        fi
         fail "Voice Memos needs Full Disk Access for \"Hinglish Transcriber Watcher\" (System Settings → Privacy & Security → Full Disk Access)."
         return 1
     fi
     open "$FDA_PANE" 2>/dev/null
     open -R "$WATCHER_APP" 2>/dev/null
-    say "Waiting for Full Disk Access to be turned on for \"Hinglish Transcriber Watcher\"…"
+    progress "Waiting for Full Disk Access to be turned on for \"Hinglish Transcriber Watcher\"…"
     local i
     for i in $(seq 1 60); do # up to 5 minutes
         sleep 5
@@ -389,28 +423,45 @@ run_step() { # run_step NAME → 0 ok, 1 failed
     fi
     fail "$(title_of "$s") did not complete. Details are in the log: $LOG"
 }
-lockdir="$APP_HOME/.install.lock"
-take_lock() { # one installer at a time (app, Terminal, self-heal, health check)
-    if ! mkdir "$lockdir" 2>/dev/null; then
-        local pid
-        pid="$(cat "$lockdir/pid" 2>/dev/null)"
-        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-            fail "Another installation or repair is already running."
-            exit 75
-        fi
-        rm -rf "$lockdir" && mkdir "$lockdir" || exit 75
-    fi
-    echo $$ >"$lockdir/pid"
-    trap 'rm -rf "$lockdir"' EXIT
+take_lock() { # take_lock WAIT_SECONDS — one installer at a time (app, Terminal,
+    # self-heal, health check). A kernel lock (flock) on fd 9, held until this
+    # script exits: released automatically even if it crashes — no stale locks.
+    exec 9>>"$APP_HOME/.install.lock"
+    /usr/bin/perl -MFcntl=:flock -e '
+        open(my $f, ">&=9") or exit 2;
+        my $wait = shift;
+        if ($wait > 0) {
+            local $SIG{ALRM} = sub { exit 1 };
+            alarm $wait;
+            flock($f, LOCK_EX) or exit 1;
+            exit 0;
+        }
+        exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 1);
+    ' "${1:-0}" && return 0
+    fail "Another installation or repair is already running."
+    exit 75
+}
+SESSION="$APP_HOME/.gui-session" # present while the installer app runs its steps
+gui_session_active() { [ -f "$SESSION" ] && [ -z "$(find "$SESSION" -mmin +180 2>/dev/null)" ]; }
+notify_failure_once() { # background repairs: tell the user once per distinct problem
+    local msg key seen="$STATE_DIR/repair-notified"
+    msg="$(cat "$LAST_ERR" 2>/dev/null)"
+    [ -n "$msg" ] || return 0
+    key="$(printf '%s' "$msg" | shasum | cut -c1-12)"
+    grep -qx "$key" "$seen" 2>/dev/null && return 0
+    echo "$key" >>"$seen"
+    notify "Needs attention: $msg"
 }
 
 case "$MODE" in
     steps)
         for s in $STEPS; do printf '%s\t%s\n' "$s" "$(title_of "$s")"; done
         ;;
+    session-begin) : >"$SESSION" ;;
+    session-end) rm -f "$SESSION" ;;
     step)
         case " $STEPS " in *" $STEP_NAME "*) ;; *) echo "unknown step: $STEP_NAME" >&2 && exit 2 ;; esac
-        take_lock
+        take_lock 900 # wait for a background repair to finish instead of failing
         [ "$STEP_NAME" = "voicememos" ] && [ -n "${HT_VOICE_MEMOS:-}" ] && VOICE_MEMOS_OPT="$HT_VOICE_MEMOS"
         set_choice voice_memos "$VOICE_MEMOS_OPT"
         rm -f "$LAST_ERR"
@@ -424,20 +475,34 @@ case "$MODE" in
         echo "$WATCH_DIR"
         ;;
     install | repair)
-        take_lock
+        if [ $INTERACTIVE -eq 0 ] && gui_session_active; then
+            log "the installer app is running; background $MODE skipped"
+            exit 0
+        fi
+        take_lock 0
         set_choice voice_memos "$VOICE_MEMOS_OPT"
+        rm -f "$LAST_ERR"
         log "=== $MODE (source $SRC) ==="
+        failed=0
         for s in $STEPS; do
-            say "• $(title_of "$s")…"
+            progress "• $(title_of "$s")…"
             if ! run_step "$s"; then
                 if [ "$s" = voicememos ]; then # optional: never blocks the rest
-                    say "  (skipped — Voice Memos import needs Full Disk Access)"
+                    progress "  (skipped — Voice Memos import needs Full Disk Access)"
                     continue
                 fi
-                exit 1
+                failed=1
+                # A first install stops (later steps need earlier ones); a repair of
+                # an existing install keeps going so one broken part never stops
+                # the others from being fixed.
+                [ -f "$CURRENT/.installed" ] || break
             fi
         done
-        say "✓ Hinglish Transcriber is ready. Drop recordings into: $WATCH_DIR"
+        if [ $failed -eq 1 ]; then
+            [ $INTERACTIVE -eq 0 ] && notify_failure_once
+            exit 1
+        fi
+        progress "✓ Hinglish Transcriber is ready. Drop recordings into: $WATCH_DIR"
         ;;
     doctor)
         broken=0
@@ -451,14 +516,16 @@ case "$MODE" in
         exit $broken
         ;;
     uninstall)
-        take_lock
+        [ -d "$APP_HOME" ] && take_lock 60 # (leftovers are removed even without it)
         for label in "$WATCH_LABEL" "$DOCTOR_LABEL"; do launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true; done
         rm -f "$WATCH_PLIST" "$DOCTOR_PLIST"
         rm -rf "$DROPLET_APP" "$WATCHER_APP"
-        trap - EXIT
         rm -rf "$APP_HOME" "$LOG_DIR"
         if [ $ALL -eq 1 ]; then
-            rm -rf "$CONFIG_DIR" "$STATE_DIR" "$HOME/.cache/huggingface/hub/models--${MODEL_ID//\//--}"
+            for d in "$CONFIG_DIR" "$STATE_DIR"; do # only ever our own, app-specific folders
+                [ "$(basename "$d")" = hinglish-transcriber ] && rm -rf "$d"
+            done
+            rm -rf "$HOME/.cache/huggingface/hub/models--${MODEL_ID//\//--}"
         fi
         echo "Hinglish Transcriber was removed. Your recordings and transcripts were not touched."
         ;;

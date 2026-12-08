@@ -33,3 +33,14 @@ Bump `UV_VERSION`/`UV_SHA256` or `MODEL_REV` in `install.sh` the same way: pin, 
 
 Bump `VERSION`, commit, then `git tag v$(cat VERSION) && git push --tags`. The *Release*
 workflow builds the app on macOS and attaches the zip to the GitHub release.
+
+## Trust model
+
+- **What is verified:** `uv` (pinned version + SHA-256, checked before it ever runs); every
+  Python package (`--require-hashes`, no extra index); the model (pinned commit, safetensors).
+- **What is trusted:** HTTPS to github.com and this repository's owner account — the
+  installer app and the bootstrap tarball are not separately signed, and git tags are mutable.
+  Each release publishes the zip's SHA-256. The app is ad-hoc signed, not notarized, which is
+  why macOS asks for "Open Anyway" once.
+- **Permissions:** the watcher app's folder / Full Disk Access permission extends to the code
+  it runs (all user-writable) — see `docs/WATCHER.md` before enabling Voice Memos import.

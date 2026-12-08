@@ -25,6 +25,10 @@ case "$1" in
     cat > "$dir/bin/python" <<'PY'
 #!/bin/bash
 VENV="$(cd "$(dirname "$0")/.." && pwd)"
+case "${1:-}" in *transcribe.py)
+  [ -s "$2" ] || exit 1  # the self-test recording must really exist
+  echo "hello this is a test" > "$4"; exit 0 ;;
+esac
 code="${2:-}"
 case "$code" in
   *sys.version_info*) exit 0 ;;
@@ -152,6 +156,7 @@ def test_damaged_app_files_are_detected_and_restored_from_the_source(env):
     assert victim.read_text() == open(os.path.join(ROOT, "engine.py")).read()
     # Repairing from the damaged copy itself cannot work: say so clearly.
     victim.write_text("# damaged\n")
+    e["HT_REPO"] = "invalid/does-not-exist"
     r = _inst(e, "repair", "--skip-model", "--source", str(app / "current"))
     assert r.returncode == 1 and "damaged" in r.stderr
 
@@ -192,11 +197,21 @@ def test_read_only_commands_have_no_side_effects(env):
 
 def test_only_one_installer_runs_at_a_time(env):
     e, tmp, app = env
-    lock = app / ".install.lock"
-    lock.mkdir(parents=True)
-    (lock / "pid").write_text(str(os.getpid()))  # a live process holds it
-    r = _inst(e, "install", "--skip-model")
-    assert r.returncode == 75 and "already running" in r.stderr
+    app.mkdir(parents=True)
+    holder = subprocess.Popen(
+        ["perl", "-MFcntl=:flock", "-e",
+         "open(my $f, '>>', shift) or die; flock($f, LOCK_EX) or die; $|=1; print qq(held\n); sleep 60",
+         str(app / ".install.lock")],
+        stdout=subprocess.PIPE, text=True,
+    )  # fmt: skip
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        r = _inst(e, "install", "--skip-model")
+        assert r.returncode == 75 and "already running" in r.stderr
+    finally:
+        holder.kill()
+        holder.wait()
+    assert _inst(e, "install", "--skip-model").returncode == 0  # released on exit
 
 
 def test_step_mode_reports_only_the_plain_english_reason(env):
@@ -227,3 +242,53 @@ def test_app_step_builds_a_droplet_pointing_at_the_installed_launcher(env):
     before = _log(app).count("step app: applying")
     assert _inst(e, "install", "--skip-model").returncode == 0
     assert _log(app).count("step app: applying") == before  # not rebuilt when fine
+
+
+def test_selftest_records_speech_and_transcribes_it(env):
+    e, tmp, app = env
+    e["HT_SKIP_STEPS"] = "app watcher voicememos healthcheck"  # selftest RUNS
+    r = _inst(e, "install")
+    assert r.returncode == 0, r.stdout + r.stderr  # fake python demands a real .aiff
+    assert (app / "selftest.ok").exists()
+
+
+def test_repair_keeps_going_past_a_broken_part(env):
+    e, tmp, app = env
+    assert _inst(e, "install").returncode == 0
+    (app / "venv" / ".pkgs").unlink()
+    (app / "venv" / ".model").unlink()
+    e["FAKE_PIP_FAIL"] = "1"  # packages can't be fixed right now…
+    r = _inst(e, "repair")
+    assert r.returncode == 1
+    assert (app / "venv" / ".model").exists()  # …but the model step still ran
+
+
+def test_uninstall_all_only_deletes_app_specific_folders(env):
+    e, tmp, app = env
+    assert _inst(e, "install", "--skip-model").returncode == 0
+    shared = tmp / "home" / ".config"  # a misconfigured, shared folder
+    (shared / "other-app").mkdir(parents=True)
+    e["HINGLISH_CONFIG_DIR"] = str(shared)
+    assert _inst(e, "uninstall", "--all").returncode == 0
+    assert (shared / "other-app").exists()
+
+
+def test_background_repair_stays_out_while_the_installer_app_runs(env):
+    e, tmp, app = env
+    assert _inst(e, "install", "--skip-model").returncode == 0
+    (app / "venv" / ".pkgs").unlink()
+    assert _inst(e, "session-begin").returncode == 0
+    assert _inst(e, "repair", "--non-interactive").returncode == 0
+    assert not (app / "venv" / ".pkgs").exists()  # untouched: the app is mid-install
+    assert _inst(e, "session-end").returncode == 0
+    assert _inst(e, "repair", "--non-interactive").returncode == 0
+    assert (app / "venv" / ".pkgs").exists()
+
+
+def test_damaged_install_with_no_pristine_source_explains_what_to_do(env):
+    e, tmp, app = env
+    assert _inst(e, "install", "--skip-model").returncode == 0
+    (app / "current" / "engine.py").write_text("# damaged\n")
+    e["HT_REPO"] = "invalid/does-not-exist"  # the release download fails
+    r = _inst(e, "repair", "--skip-model", "--source", str(app / "current"))
+    assert r.returncode == 1 and "choose Repair" in r.stderr

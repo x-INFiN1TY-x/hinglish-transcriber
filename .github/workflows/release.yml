@@ -1,7 +1,7 @@
 name: Release
 
-# Push a tag like v6.0.0 → builds "Install Hinglish Transcriber" on macOS and
-# attaches the zip to a GitHub Release.
+# Push a tag like v6.0.0 → test, build "Install Hinglish Transcriber" on macOS,
+# and attach the zip (with its SHA-256) to a GitHub Release.
 on:
   push:
     tags: ["v*"]
@@ -14,11 +14,21 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Check VERSION matches the tag
         run: test "v$(cat VERSION)" = "${GITHUB_REF_NAME}"
+      - name: Test the installer, launcher and watcher
+        run: |
+          pip install pytest
+          python -m pytest -q tests/test_installer.py tests/test_wrapper.py tests/test_watch_folder.py
       - name: Build the installer app
         run: installer/build-app.sh
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.zip --title "Hinglish Transcriber $GITHUB_REF_NAME" --notes-file installer/RELEASE_NOTES.md
+        run: |
+          cp installer/RELEASE_NOTES.md /tmp/notes.md
+          printf '\n---\nSHA-256 of the zip:\n```\n%s\n```\n' "$(cd dist && shasum -a 256 *.zip)" >> /tmp/notes.md
+          gh release create "$GITHUB_REF_NAME" dist/*.zip --title "Hinglish Transcriber $GITHUB_REF_NAME" --notes-file /tmp/notes.md
