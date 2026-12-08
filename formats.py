@@ -47,6 +47,9 @@ def _clean_seg(text):
     return "" if t.lower() == "nan" else t
 
 
+_MAX_TIMESTAMP_S = 359_999.999  # 99:59:59.999
+
+
 def format_timestamp(seconds, sep=","):
     """Format seconds as HH:MM:SS<sep>mmm (sep=',' for SRT, '.' for VTT)."""
     try:
@@ -55,6 +58,7 @@ def format_timestamp(seconds, sep=","):
         seconds = 0.0
     if not math.isfinite(seconds) or seconds < 0:
         seconds = 0.0
+    seconds = min(seconds, _MAX_TIMESTAMP_S)  # huge-but-finite would overflow int()
     ms_total = int(round(seconds * 1000))
     h, ms_total = divmod(ms_total, 3_600_000)
     m, ms_total = divmod(ms_total, 60_000)
