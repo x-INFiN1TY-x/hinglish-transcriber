@@ -20,6 +20,7 @@ Design notes:
 License: MIT (this code).  Model: Apache-2.0 (Oriserve/Whisper-Hindi2Hinglish-Apex).
 """
 
+import dataclasses
 import json
 import os
 import re
@@ -27,6 +28,7 @@ import subprocess
 import tempfile
 import time
 import warnings
+from dataclasses import dataclass, field
 
 # Silence noisy (harmless) transformers / torch startup warnings.
 warnings.filterwarnings("ignore", category=UserWarning)
@@ -77,6 +79,87 @@ DEFAULT_CORRECTIONS = {
 
 class ModelLoadError(RuntimeError):
     """Raised when the Whisper model/processor cannot be loaded."""
+
+
+class EmptyTranscriptError(RuntimeError):
+    """Raised when VAD found real speech but the decoder produced no text.
+
+    Writing an empty transcript in that case hides a failure (seen in the wild
+    as 0-byte .txt files), so the engine fails loudly instead.
+    """
+
+
+# Below this much detected speech, an empty transcript is plausible (a cough,
+# a click) and is written normally rather than treated as a failure.
+EMPTY_GUARD_MIN_SPEECH_S = 10.0
+
+
+@dataclass(frozen=True)
+class PipelineOptions:
+    """Tunable decoding / post-processing knobs.
+
+    Every default reproduces the original (v1) pipeline so that each accuracy
+    experiment can be switched on in isolation and measured.
+    """
+
+    # RNG seed. Seeded per segment (seed + index) so a temperature-fallback
+    # sample in one segment never perturbs another; makes runs reproducible.
+    seed: int = field(default=0, metadata={"min": 0})
+
+    def __post_init__(self):
+        # Fail fast on typos/wrong types: a mistyped value that silently ran the
+        # default would mislabel an experiment. Each field declares its own
+        # constraints in metadata, so any subset of options validates itself.
+        for f in dataclasses.fields(self):
+            v, typ = getattr(self, f.name), f.type
+            typ = typ if isinstance(typ, type) else eval_type(typ)
+            int_as_float = typ is float and type(v) is int
+            if (not isinstance(v, typ) and not int_as_float) or (
+                typ is int and isinstance(v, bool)
+            ):
+                raise TypeError(f"option {f.name}={v!r} must be {typ.__name__}")
+            choices, lo = f.metadata.get("choices"), f.metadata.get("min")
+            if choices is not None and v not in choices:
+                raise ValueError(f"option {f.name}={v!r}; use one of {choices}")
+            if lo is not None and v < lo:
+                raise ValueError(f"option {f.name} must be >= {lo}")
+
+    def replace(self, **changes):
+        return dataclasses.replace(self, **changes)
+
+    @classmethod
+    def from_cli(cls, pairs):
+        """Parse ["key=value", ...] (e.g. from --option), coercing to field types."""
+        types = {f.name: f.type for f in dataclasses.fields(cls)}
+        out = {}
+        for pair in pairs or []:
+            key, sep, raw = pair.partition("=")
+            key = key.strip().replace("-", "_")
+            if not sep or key not in types:
+                raise ValueError(f"bad --option {pair!r}; known: {sorted(types)}")
+            typ = types[key] if isinstance(types[key], type) else eval_type(types[key])
+            out[key] = (
+                typ(raw) if typ is not bool else raw.lower() in ("1", "true", "yes")
+            )
+        return cls(**out)
+
+    @classmethod
+    def from_dict(cls, d):
+        known = {f.name for f in dataclasses.fields(cls)}
+        unknown = set(d or {}) - known
+        if unknown:
+            raise ValueError(f"unknown pipeline option(s): {sorted(unknown)}")
+        return cls(**(d or {}))
+
+
+def eval_type(name):
+    """Resolve a dataclass field annotation given as a string ('int', 'str'...)."""
+    return {"int": int, "float": float, "str": str, "bool": bool}[name]
+
+
+def is_nan_artifact(text):
+    """True for the literal 'nan' this model emits for uncertain audio."""
+    return text.strip().strip(".").strip().lower() == "nan"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -285,8 +368,10 @@ class TranscriberEngine:
         device="auto",
         prompt=None,
         corrections_path=None,
+        options=None,
     ):
         self.model_id = model_id
+        self.options = options or PipelineOptions()
         self.device, self.dtype = pick_device(device)
         self.prompt = prompt if prompt is not None else DEFAULT_DOMAIN_PROMPT
         self.corrections = load_corrections(corrections_path)
@@ -308,7 +393,7 @@ class TranscriberEngine:
             self._processor = AutoProcessor.from_pretrained(self.model_id)  # nosec B615
             self._model = AutoModelForSpeechSeq2Seq.from_pretrained(  # nosec B615
                 self.model_id,
-                torch_dtype=self.dtype,
+                dtype=self.dtype,
                 low_cpu_mem_usage=True,
                 use_safetensors=True,
             ).to(self.device)
@@ -326,6 +411,32 @@ class TranscriberEngine:
             self.device
         )
 
+    def _decode(self, chunk, prompt_ids):
+        """Run Whisper on one ≤30 s chunk and return the decoded text."""
+        inputs = self._processor(
+            chunk,
+            sampling_rate=16000,
+            return_tensors="pt",
+            truncation=False,
+            padding="longest",
+            return_attention_mask=True,
+        ).to(self.device)
+        # Cast ONLY the float mel features; attention_mask/ids stay int.
+        inputs["input_features"] = inputs["input_features"].to(self.dtype)
+        ids = self._model.generate(
+            **inputs,
+            return_timestamps=True,
+            condition_on_prev_tokens=False,
+            compression_ratio_threshold=1.35,
+            logprob_threshold=-1.0,
+            no_speech_threshold=0.6,
+            temperature=(0.0, 0.2, 0.4, 0.6, 0.8, 1.0),
+            language="hi",
+            task="transcribe",
+            prompt_ids=prompt_ids,
+        )
+        return self._processor.batch_decode(ids, skip_special_tokens=True)[0].strip()
+
     def transcribe(
         self,
         audio_path,
@@ -334,6 +445,7 @@ class TranscriberEngine:
         emit=None,
         progress_cb=None,
         output_formats=("txt",),
+        options=None,
     ):
         """Transcribe a single audio file. Returns a result dict.
 
@@ -342,6 +454,7 @@ class TranscriberEngine:
         """
         emit = emit or _noop
         progress_cb = progress_cb or _noop
+        opts = options or self.options
         multi_word, single_word, single_keys = self.corrections
         timing = {}
         t_all = time.time()
@@ -397,41 +510,29 @@ class TranscriberEngine:
             results, seg_out = [], []
             with torch.inference_mode():
                 for i, (start, end) in enumerate(segments):
-                    chunk = audio_np[start:end]
-                    inputs = self._processor(
-                        chunk,
-                        sampling_rate=16000,
-                        return_tensors="pt",
-                        truncation=False,
-                        padding="longest",
-                        return_attention_mask=True,
-                    ).to(self.device)
-                    # Cast ONLY the float mel features; attention_mask/ids stay int.
-                    inputs["input_features"] = inputs["input_features"].to(self.dtype)
-                    ids = self._model.generate(
-                        **inputs,
-                        return_timestamps=True,
-                        condition_on_prev_tokens=False,
-                        compression_ratio_threshold=1.35,
-                        logprob_threshold=-1.0,
-                        no_speech_threshold=0.6,
-                        temperature=(0.0, 0.2, 0.4, 0.6, 0.8, 1.0),
-                        language="hi",
-                        task="transcribe",
-                        prompt_ids=prompt_ids,
-                    )
-                    seg_text = self._processor.batch_decode(
-                        ids, skip_special_tokens=True
-                    )[0].strip()
-                    del inputs, ids
-                    if seg_text and seg_text.lower() != "nan":
+                    torch.manual_seed(opts.seed + i)
+                    seg_text = self._decode(audio_np[start:end], prompt_ids)
+                    kept = bool(seg_text) and not is_nan_artifact(seg_text)
+                    if kept:
                         results.append(seg_text)
                     seg_out.append(
-                        {"start": start / 16000, "end": end / 16000, "text": seg_text}
+                        {
+                            "start": start / 16000,
+                            "end": end / 16000,
+                            "text": seg_text if kept else "",
+                            "raw_text": seg_text,
+                        }
                     )
                     progress_cb(i + 1, len(segments))
             timing["infer"] = time.time() - t0
             emit("transcribed", secs=timing["infer"])
+
+            if not results and speech_dur >= EMPTY_GUARD_MIN_SPEECH_S:
+                raise EmptyTranscriptError(
+                    f"decoder produced no text for {speech_dur:.0f}s of detected "
+                    f"speech in {len(segments)} segments; refusing to write an "
+                    "empty transcript"
+                )
 
             # Step 6 — post-process
             text = clean_text(" ".join(results))

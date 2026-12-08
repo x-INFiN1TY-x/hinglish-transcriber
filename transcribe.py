@@ -34,6 +34,7 @@ from engine import (  # noqa: F401
     DEFAULT_DOMAIN_PROMPT,
     DEFAULT_MODEL_ID,
     ModelLoadError,
+    PipelineOptions,
     TranscriberEngine,
     B,
     C,
@@ -168,6 +169,14 @@ def main():
     parser.add_argument(
         "--prompt", default=None, help="Domain prompt string, or path to a .txt file."
     )
+    parser.add_argument(
+        "--option",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="Pipeline option (repeatable), e.g. --option num_beams=5. "
+        "See engine.PipelineOptions for the available keys.",
+    )
     parser.add_argument("--output", default=None, help="Output .txt path.")
     parser.add_argument(
         "--format",
@@ -191,11 +200,18 @@ def main():
         else:
             prompt = args.prompt
 
+    try:
+        options = PipelineOptions.from_cli(args.option)
+    except (ValueError, TypeError) as e:
+        print(f"{RED}✗ {e}{R}")
+        sys.exit(2)
+
     engine = TranscriberEngine(
         model_id=args.model,
         device=args.device,
         prompt=prompt,
         corrections_path=args.corrections,
+        options=options,
     )
     banner(engine.device, engine.dtype)
 
