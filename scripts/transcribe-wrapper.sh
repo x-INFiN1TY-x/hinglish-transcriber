@@ -36,8 +36,11 @@ APP_HOME="${HT_APP_HOME:-$HOME/Library/Application Support/Hinglish Transcriber}
 resolve_python() {
     if [ -n "${HT_PYTHON_OVERRIDE:-}" ]; then
         PYTHON="$HT_PYTHON_OVERRIDE"
-    elif [ -x "$APP_HOME/venv/bin/python" ]; then
-        PYTHON="$APP_HOME/venv/bin/python" # the one-step installer's private Python
+    elif [ -x "$APP_HOME/venv/bin/python" ] || [ -f "$REPO_DIR/.installed" ]; then
+        # The installer's private Python. An installed copy never falls back to
+        # /usr/bin/python3: without Xcode tools that is a stub that pops up an
+        # "install developer tools" dialog. If it is missing, self-heal repairs it.
+        PYTHON="$APP_HOME/venv/bin/python"
     elif [ "$(uname -s)" = "Darwin" ] && [ -x /usr/bin/python3 ]; then
         PYTHON=/usr/bin/python3
     else
@@ -61,7 +64,8 @@ alert() { # $1 = message
 }
 
 # ffmpeg: on PATH, or bundled with the installer's Python (imageio-ffmpeg).
-if ! command -v ffmpeg >/dev/null 2>&1 &&
+# (Installed copies skip this: a broken install is handled by the self-heal.)
+if [ ! -f "$REPO_DIR/.installed" ] && ! command -v ffmpeg >/dev/null 2>&1 &&
     ! "$PYTHON" -c "import imageio_ffmpeg" >/dev/null 2>&1; then
     alert "ffmpeg not found. Re-run the Hinglish Transcriber installer, or install ffmpeg (brew install ffmpeg / sudo apt install ffmpeg)."
     exit 1
@@ -144,7 +148,7 @@ if [ -z "$INSTALLER" ] && [ -f "$REPO_DIR/.installed" ]; then
 fi
 if [ $STATUS -ne 0 ] && [ -n "$INSTALLER" ] && [ -x "$INSTALLER" ] &&
     [ -z "${HT_NO_SELF_HEAL:-}" ] &&
-    grep -qE "No module named|ModuleNotFoundError|ImportError|Failed to load model|ffmpeg not found|Library not loaded|cannot open shared object" "$LOG"; then
+    grep -qE "No module named|ModuleNotFoundError|ImportError|Failed to load model|ffmpeg not found|Library not loaded|cannot open shared object|venv/bin/python: No such file" "$LOG"; then
     notify "$NAME" "Repairing the installation, then retrying… 🔧"
     echo "=== self-heal: $INSTALLER repair ===" >>"$LOG"
     if "$INSTALLER" repair --non-interactive >>"$LOG" 2>&1; then
