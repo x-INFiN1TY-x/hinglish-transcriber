@@ -153,6 +153,9 @@ existing_watch_dir() { # keep the folder of an existing watcher installation
 [ -n "$WATCH_DIR" ] || WATCH_DIR="$(existing_watch_dir)"
 [ -n "$WATCH_DIR" ] || WATCH_DIR="$HOME/Hinglish Transcriber"
 [ -n "$VOICE_MEMOS_OPT" ] || VOICE_MEMOS_OPT="$(get_choice voice_memos)"
+# An existing setup that already imports Voice Memos keeps doing so on upgrade.
+[ -n "$VOICE_MEMOS_OPT" ] || ! grep -qF "import_from=$VOICE_MEMOS" "$CONFIG_DIR/watch.conf" 2>/dev/null ||
+    VOICE_MEMOS_OPT="yes"
 [ -n "$VOICE_MEMOS_OPT" ] || VOICE_MEMOS_OPT="no"
 
 # ── steps: check_X returns 0 when step X is done; apply_X makes it so ─────────
@@ -227,35 +230,48 @@ check_code() {
     [ "$(manifest_of "$SRC")" = "$(cat "$CURRENT/.manifest")" ]
 }
 valid_version() { printf '%s' "$1" | grep -Eq '^[0-9][0-9A-Za-z._-]*$'; }
-fetch_release_source() { # fetch_release_source VER — pristine source of tag vVER; prints its dir
-    local tmp
-    tmp="$(mktemp -d)"
-    retry 3 curl -fsSL --connect-timeout 20 -o "$tmp/src.tgz" \
+FETCH_TMP=""
+fetch_release_source() { # fetch_release_source VER — source of tag vVER into $FETCH_TMP; prints its dir
+    FETCH_TMP="$(mktemp -d)"
+    retry 3 curl -fsSL --connect-timeout 20 -o "$FETCH_TMP/src.tgz" \
         "https://github.com/$REPO_SLUG/archive/refs/tags/v$1.tar.gz" >>"$LOG" 2>&1 &&
-        tar -xzf "$tmp/src.tgz" -C "$tmp" && ls -d "$tmp"/*/ | head -1
+        tar -xzf "$FETCH_TMP/src.tgz" -C "$FETCH_TMP" && ls -d "$FETCH_TMP"/*/ | head -1
 }
 apply_code() {
-    local ver stage src="$SRC"
+    local ver stage src="$SRC" only_listed=""
     if same_dir "$SRC" "$CURRENT"; then
-        # Repairing from the damaged copy itself: restore that exact release.
+        # Repairing from the damaged copy itself: RESTORE that exact release. The
+        # download is only used if every file listed in the installed manifest
+        # matches it byte-for-byte, and only those files are copied — this can
+        # never become an unattended update to different code.
         ver="$(cat "$CURRENT/VERSION" 2>/dev/null)"
         src=""
         valid_version "$ver" && src="$(fetch_release_source "$ver")"
-        if [ -z "$src" ] || [ ! -f "$src/installer/install.sh" ]; then
+        if [ -z "$src" ] || ! (cd "$src" && shasum -a 256 -c --quiet "$CURRENT/.manifest" >/dev/null 2>&1); then
+            [ -n "$FETCH_TMP" ] && rm -rf "$FETCH_TMP"
             fail "Some app files are damaged and could not be restored automatically. Please open the Install Hinglish Transcriber app and choose Repair."
             return 1
         fi
-        log "restoring release $ver from GitHub"
+        only_listed="$CURRENT/.manifest"
+        cp "$only_listed" "$FETCH_TMP/manifest" && only_listed="$FETCH_TMP/manifest"
+        log "restoring release $ver (verified against its manifest)"
     fi
     ver="$(cat "$src/VERSION" 2>/dev/null)"
     valid_version "$ver" || { fail "The app files to install are incomplete (no valid VERSION)."; return 1; }
     stage="$RELEASES/.$ver.$$"
     mkdir -p "$RELEASES"
     rm -rf "$stage"
-    mkdir -p "$stage" &&
-        (cd "$src" && find . -type f ! -path "./.*" ! -path "*/__pycache__/*" ! -path "./tests/*" \
-            -print0 | cpio -0pdm "$stage" 2>>"$LOG") ||
-        { rm -rf "$stage"; fail "Could not copy the app files."; return 1; }
+    if [ -n "$only_listed" ]; then # restore: exactly the verified, listed files
+        mkdir -p "$stage" &&
+            (cd "$src" && cut -c67- "$only_listed" | tr '\n' '\0' | cpio -0pdm "$stage" 2>>"$LOG")
+    else
+        mkdir -p "$stage" &&
+            (cd "$src" && find . -type f ! -path "./.*" ! -path "*/__pycache__/*" ! -path "./tests/*" \
+                -print0 | cpio -0pdm "$stage" 2>>"$LOG")
+    fi
+    local copied=$?
+    [ -n "$FETCH_TMP" ] && rm -rf "$FETCH_TMP"
+    [ $copied -eq 0 ] || { rm -rf "$stage"; fail "Could not copy the app files."; return 1; }
     xattr -dr com.apple.quarantine "$stage" 2>/dev/null || true
     manifest_of "$stage" >"$stage/.manifest"
     : >"$stage/.installed"
@@ -336,9 +352,11 @@ apply_watcher() {
 FDA_PANE="x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
 watcher_can_read_voice_memos() { # kick the watcher; require a FRESH positive status
     local since row i
-    since="$(date +%s)"
+    # A status from the last 15 min counts: a busy watcher (mid-transcription)
+    # ignores the kick, and its 10-min periodic scan guarantees a recent row.
+    since=$(($(date +%s) - 900))
     launchctl kickstart "gui/$(id -u)/$WATCH_LABEL" >/dev/null 2>&1 || return 1
-    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do # up to ~24 s (a scan may already be running)
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do # up to ~24 s
         sleep 2
         # import-status lines (written by watch-folder.sh): EPOCH<TAB>ok|denied<TAB>DIR
         row="$(D="$VOICE_MEMOS" awk -F'\t' '$3 == ENVIRON["D"]' "$STATE_DIR/import-status" 2>/dev/null | tail -1)"
@@ -438,7 +456,10 @@ take_lock() { # take_lock WAIT_SECONDS — one installer at a time (app, Termina
         }
         exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 1);
     ' "${1:-0}" && return 0
-    fail "Another installation or repair is already running."
+    # Not fail(): a busy lock is not a problem with the installation, so it must
+    # not overwrite the error the user may be shown.
+    log "lock busy: another installation or repair is running"
+    echo "Another installation or repair is already running." >&2
     exit 75
 }
 SESSION="$APP_HOME/.gui-session" # present while the installer app runs its steps
@@ -502,6 +523,7 @@ case "$MODE" in
             [ $INTERACTIVE -eq 0 ] && notify_failure_once
             exit 1
         fi
+        rm -f "$STATE_DIR/repair-notified" # all good: a problem that returns is reported again
         progress "✓ Hinglish Transcriber is ready. Drop recordings into: $WATCH_DIR"
         ;;
     doctor)

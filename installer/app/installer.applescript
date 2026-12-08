@@ -38,6 +38,20 @@ on run
 
 	set stepLines to paragraphs of sh(installer & " steps")
 	sh(installer & " session-begin") -- background repairs stay out until we're done
+	try
+		runSteps(installer, stepLines, vm, logPath)
+	on error errMsg number errNum
+		sh(installer & " session-end") -- always: never leave repairs paused
+		if errNum is not -128 then display dialog "The installer stopped unexpectedly:" & return & return & errMsg buttons {"OK"} default button 1 with icon stop with title appName
+		return
+	end try
+	sh(installer & " session-end")
+	set watchDir to sh(installer & " where")
+	sh("open " & quoted form of watchDir)
+	display dialog "All set! 🎉" & return & return & "To transcribe a recording, drop it into the \"" & (do shell script "basename " & quoted form of watchDir) & "\" folder that just opened — or onto the " & appName & " app. The transcript opens by itself when it's ready." & return & return & "If anything ever breaks, " & appName & " repairs itself; you can also open this installer again and choose Repair." buttons {"Done"} default button 1 with title appName
+end run
+
+on runSteps(installer, stepLines, vm, logPath)
 	set progress total steps to (count of stepLines)
 	set progress completed steps to 0
 	set progress description to "Setting up " & appName & "…"
@@ -58,18 +72,10 @@ on run
 					exit repeat
 				end if
 				set choice to button returned of (display dialog "Something went wrong — " & stepTitle & ":" & return & return & errMsg & return & return & "\"Try Again\" continues where it stopped; nothing already done is repeated." buttons {"Show Details", "Quit", "Try Again"} default button "Try Again" with icon caution with title appName)
-				if choice is "Quit" then
-					sh(installer & " session-end")
-					return
-				end if
+				if choice is "Quit" then error number -128 -- caller ends the session
 				if choice is "Show Details" then sh("open -e " & quoted form of logPath)
 			end try
 		end repeat
 		set progress completed steps to i
 	end repeat
-
-	sh(installer & " session-end")
-	set watchDir to sh(installer & " where")
-	sh("open " & quoted form of watchDir)
-	display dialog "All set! 🎉" & return & return & "To transcribe a recording, drop it into the \"" & (do shell script "basename " & quoted form of watchDir) & "\" folder that just opened — or onto the " & appName & " app. The transcript opens by itself when it's ready." & return & return & "If anything ever breaks, " & appName & " repairs itself; you can also open this installer again and choose Repair." buttons {"Done"} default button 1 with title appName
-end run
+end runSteps

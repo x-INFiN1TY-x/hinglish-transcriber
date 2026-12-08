@@ -292,3 +292,100 @@ def test_damaged_install_with_no_pristine_source_explains_what_to_do(env):
     e["HT_REPO"] = "invalid/does-not-exist"  # the release download fails
     r = _inst(e, "repair", "--skip-model", "--source", str(app / "current"))
     assert r.returncode == 1 and "choose Repair" in r.stderr
+
+
+def test_upgrade_keeps_an_existing_voice_memos_import(env):
+    e, tmp, app = env
+    cfg = tmp / "home" / ".config" / "hinglish-transcriber"
+    cfg.mkdir(parents=True)
+    vm = (
+        tmp
+        / "home"
+        / "Library/Group Containers/group.com.apple.VoiceMemos.shared/Recordings"
+    )
+    (cfg / "watch.conf").write_text(f"import_from={vm}\n")
+    assert _inst(e, "install", "--skip-model").returncode == 0
+    assert "voice_memos=yes" in (app / "choices").read_text()
+
+
+def _fake_release(tmp, version_dir_name, mutate=None):
+    """A local 'GitHub tag archive' served via file://, optionally tampered."""
+    src = tmp / "tagsrc" / version_dir_name
+    subprocess.run(["mkdir", "-p", str(src.parent)], check=True)
+    subprocess.run(["cp", "-R", ROOT, str(src)], check=True)
+    if mutate:
+        mutate(src)
+    tgz = tmp / "tag.tar.gz"
+    with tarfile.open(tgz, "w:gz") as t:
+        t.add(src, arcname=version_dir_name)
+    return tgz
+
+
+def test_damaged_install_is_restored_only_from_verified_identical_files(
+    env, monkeypatch
+):
+    e, tmp, app = env
+    assert _inst(e, "install", "--skip-model").returncode == 0
+    victim = app / "current" / "engine.py"
+    original = victim.read_text()
+    victim.write_text("# damaged\n")
+    # Serve the 'tag archive' locally by pointing curl at a file:// mirror.
+    tgz = _fake_release(tmp, "hinglish-transcriber-6.0.0")
+    bin_dir = tmp / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "curl").write_text(
+        f'#!/bin/bash\nout=""; prev=""\nfor a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done\ncp "{tgz}" "$out"\n'
+    )
+    (bin_dir / "curl").chmod(0o755)
+    e["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
+    r = _inst(e, "repair", "--skip-model", "--source", str(app / "current"))
+    assert r.returncode == 0, r.stderr
+    assert victim.read_text() == original
+
+
+def test_restore_refuses_a_tampered_release(env):
+    e, tmp, app = env
+    assert _inst(e, "install", "--skip-model").returncode == 0
+    (app / "current" / "engine.py").write_text("# damaged\n")
+    tgz = _fake_release(
+        tmp,
+        "hinglish-transcriber-6.0.0",
+        lambda s: (s / "engine.py").write_text("evil\n"),
+    )
+    bin_dir = tmp / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "curl").write_text(
+        f'#!/bin/bash\nout=""; prev=""\nfor a in "$@"; do [ "$prev" = "-o" ] && out="$a"; prev="$a"; done\ncp "{tgz}" "$out"\n'
+    )
+    (bin_dir / "curl").chmod(0o755)
+    e["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
+    r = _inst(e, "repair", "--skip-model", "--source", str(app / "current"))
+    assert r.returncode == 1 and "choose Repair" in r.stderr
+    assert (app / "current" / "engine.py").read_text() == "# damaged\n"  # not replaced
+
+
+def test_bootstrap_cleans_up_and_exits_zero(tmp_path):
+    fake_install = tmp_path / "pkg" / "repo-6.0.0" / "installer"
+    fake_install.mkdir(parents=True)
+    (fake_install / "install.sh").write_text('#!/bin/bash\necho "ran install $*"\n')
+    tgz = tmp_path / "src.tgz"
+    with tarfile.open(tgz, "w:gz") as t:
+        t.add(tmp_path / "pkg" / "repo-6.0.0", arcname="repo-6.0.0")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "curl").write_text(f'#!/bin/bash\ncat "{tgz}"\n')
+    (bin_dir / "curl").chmod(0o755)
+    e = dict(
+        os.environ,
+        PATH=f"{bin_dir}:{os.environ['PATH']}",
+        HT_REF="v6.0.0",
+        TMPDIR=str(tmp_path / "t"),
+    )
+    (tmp_path / "t").mkdir()
+    r = subprocess.run([
+        "bash", os.path.join(ROOT, "installer", "bootstrap.sh")], env=e, capture_output=True, timeout=60
+    )  # fmt: skip
+    out, err = r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
+    assert r.returncode == 0, (out, err, r.stdout[:200])
+    assert "ran install install" in out, (out, err)
+    assert list((tmp_path / "t").iterdir()) == []  # temp folder removed
