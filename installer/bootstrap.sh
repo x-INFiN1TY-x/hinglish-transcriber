@@ -8,8 +8,12 @@
 # pinned model revision).
 set -euo pipefail
 
+TMP_DIR="" # global: the EXIT trap runs after main() returns
+cleanup() { [ -n "$TMP_DIR" ] && rm -rf "$TMP_DIR"; return 0; }
+trap cleanup EXIT
+
 main() { # everything inside a function: a truncated download cannot run partway
-    local repo="${HT_REPO:-x-INFiN1TY-x/hinglish-transcriber}" ref="${HT_REF:-}" tmp
+    local repo="${HT_REPO:-x-INFiN1TY-x/hinglish-transcriber}" ref="${HT_REF:-}"
     if [ -z "$ref" ]; then
         ref="$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest" |
             sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)" || ref=""
@@ -19,11 +23,10 @@ main() { # everything inside a function: a truncated download cannot run partway
             exit 1
         fi
     fi
-    tmp="$(mktemp -d)"
-    trap 'rm -rf "$tmp"' EXIT
-    echo "Downloading Hinglish Transcriber $ref…"
-    curl -fsSL --retry 5 "https://github.com/$repo/archive/refs/tags/$ref.tar.gz" | tar -xz -C "$tmp"
-    /bin/bash "$tmp"/*/installer/install.sh install "$@"
+    TMP_DIR="$(mktemp -d)"
+    echo "Downloading Hinglish Transcriber ${ref}..." # braces: bash 3.2 may read UTF-8 bytes as name chars
+    curl -fsSL --retry 5 "https://github.com/$repo/archive/refs/tags/$ref.tar.gz" | tar -xz -C "$TMP_DIR"
+    /bin/bash "$TMP_DIR"/*/installer/install.sh install "$@"
 }
 
 main "$@"
