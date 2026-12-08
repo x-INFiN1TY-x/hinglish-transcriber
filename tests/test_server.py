@@ -24,6 +24,7 @@ class FakeEngine:
         self._loaded = False
         self.gate = gate
         self.calls = []
+        self.entered = threading.Event()  # set once a job reaches the worker
 
     @property
     def loaded(self):
@@ -33,6 +34,7 @@ class FakeEngine:
         self._loaded = True
 
     def transcribe(self, path, output=None, prompt=None, output_formats=("txt",)):
+        self.entered.set()
         if self.gate is not None:
             self.gate.wait(timeout=10)
         self.calls.append(path)
@@ -182,17 +184,25 @@ def test_busy_under_saturation(monkeypatch, tmp_path):
             with lock:
                 results[idx] = r
 
+        # Sequence on real server state instead of sleeping (the old 0.6 s
+        # sleep was flaky under load): job 0 in the worker, job 1 queued, then
+        # job 2 must be rejected with BUSY.
         threads = [threading.Thread(target=fire, args=(i,)) for i in range(3)]
-        for t in threads:
-            t.start()
-        time.sleep(0.6)  # let all 3 connect: 1 in worker, 1 queued, 1 -> BUSY
+        threads[0].start()
+        assert eng.entered.wait(timeout=10), "job 0 never reached the worker"
+        threads[1].start()
+        deadline = time.time() + 10
+        while srv.work_queue.qsize() < 1 and time.time() < deadline:
+            time.sleep(0.01)
+        assert srv.work_queue.qsize() == 1, "job 1 was not queued"
+        threads[2].start()
+        threads[2].join(timeout=10)  # BUSY is immediate; no need to release
         gate.set()  # release the blocked worker
-        for t in threads:
+        for t in threads[:2]:
             t.join(timeout=15)
 
-        statuses = [results[i]["status"] for i in range(3)]
-        assert statuses.count(P.STATUS_BUSY) >= 1
-        assert statuses.count(P.STATUS_OK) >= 2
+        assert results[2]["status"] == P.STATUS_BUSY
+        assert results[0]["status"] == results[1]["status"] == P.STATUS_OK
     finally:
         gate.set()
         _stop(srv, th)
