@@ -110,3 +110,53 @@ def test_options_from_cli_rejects_bad_input(bad):
 def test_options_validated_on_construction(bad):
     with pytest.raises((TypeError, ValueError)):
         engine.PipelineOptions(**bad)
+
+
+@pytest.mark.parametrize("lang", ["en", "hi"])
+def test_language_option_reaches_generate(lang):
+    torch = engine.torch
+    seen = {}
+
+    class Feats(dict):
+        def to(self, *_):
+            return self
+
+    class Model:
+        def generate(self, **kw):
+            seen.update(kw)
+            return torch.tensor([[1, 2]])
+
+    class Proc:
+        def __call__(self, chunk, **kw):
+            return Feats(input_features=torch.zeros(1, 128, 10))
+
+        def batch_decode(self, ids, skip_special_tokens=True):
+            return ["theek hai"]
+
+    eng = engine.TranscriberEngine(device="cpu")
+    eng._processor, eng._model = Proc(), Model()
+    opts = engine.PipelineOptions(language=lang)
+    assert eng._decode(np.zeros(SR, dtype=np.float32), None, opts) == "theek hai"
+    assert seen["language"] == lang
+
+
+def test_default_language_is_en_and_hi_is_selectable():
+    assert engine.PipelineOptions().language == "en"
+    assert engine.PipelineOptions.from_cli(["language=hi"]).language == "hi"
+    with pytest.raises(ValueError):
+        engine.PipelineOptions(language="auto")
+
+
+def test_en_default_warns_for_non_hinglish_models():
+    with pytest.warns(RuntimeWarning, match="TRANSLATE"):
+        engine.TranscriberEngine(model_id="openai/whisper-large-v3", device="cpu")
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        engine.TranscriberEngine(device="cpu")  # default Oriserve model: no warning
+        engine.TranscriberEngine(
+            model_id="openai/whisper-large-v3",
+            device="cpu",
+            options=engine.PipelineOptions(language="hi"),
+        )

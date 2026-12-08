@@ -68,3 +68,29 @@ Listen and fix what was actually said, keep the draft's spelling style, type out
 anything the model skipped (`<<MODEL SKIPPED — LISTEN>>` lines), delete lines that
 were only noise, then set `# REVIEWED: yes`. References corrected from one
 system's drafts are slightly biased toward it, which makes the rule conservative.
+
+## Results so far (maintainer's dev set, 2026-11)
+
+No human references were available, so candidates were scored against **silver**
+references from two configurations of an independent arbiter model
+(`Oriserve/Whisper-Hindi2Hinglish-Prime`; A = beam 5 + equal VAD split,
+B = greedy + pause split). A change was kept only if it passed against both.
+This measures agreement with an independent model, not true accuracy.
+
+| Change | vs arbiter A | vs arbiter B | Kept |
+|---|---|---|---|
+| `language="en"` (was `"hi"`) | WER −2.5 pt, deletions 115→76 | WER −2.4 pt, deletions 92→52 | **yes — now the default**¹ |
+| `mel_padding="audio"` | +1.4 pt | +1.6 pt | no |
+| `vad_split="pause"` | +0.8 pt | ±0 | no |
+| `num_beams=5` / `3` | n.s., 2.0× / 1.3× slower | n.s. | no |
+| `halluc_filter="drop"` | never triggered | never triggered | no |
+| `context_tokens=64` | +0.4 pt (n.s.) | +0.5 pt (n.s.) | no |
+
+¹ The primary evidence for `language="en"` is reference-free: the model detects
+`<|en|>` with p≈1.0 on Hinglish speech, its model card decodes with `"en"`, and
+segments decoded to nothing fell from 10/40 to 5/40. The silver WER gain is
+consistent with this but not independent — both arbiters also decode with `"en"`.
+
+Not evaluable against silver references (need human spellings): glossary
+prompt, correction dictionary changes, post-processing v2. Re-run with human
+references (`eval/refs/`) to decide those.

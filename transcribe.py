@@ -155,7 +155,10 @@ def main():
     )
     parser.add_argument("--dir", default=None, help="Directory to scan for audio.")
     parser.add_argument(
-        "--model", default=DEFAULT_MODEL_ID, help="HuggingFace model id."
+        "--model",
+        default=DEFAULT_MODEL_ID,
+        help="HuggingFace model id. For non-Oriserve (stock) Whisper models also "
+        "pass --option language=hi.",
     )
     parser.add_argument(
         "--device",

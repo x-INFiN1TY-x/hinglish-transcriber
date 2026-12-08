@@ -53,6 +53,7 @@ G, Y, C, M, RED = "\033[92m", "\033[93m", "\033[96m", "\033[95m", "\033[91m"
 # Defaults / configuration
 # ─────────────────────────────────────────────────────────────────────────────
 DEFAULT_MODEL_ID = "Oriserve/Whisper-Hindi2Hinglish-Apex"
+HINGLISH_MODEL_PREFIX = "Oriserve/Whisper-Hindi2Hinglish"  # trained with <|en|>
 AUDIO_EXTS = ("m4a", "mp3", "wav", "flac", "ogg", "aac", "webm", "mp4", "wma")
 
 DEFAULT_DOMAIN_PROMPT = (
@@ -98,13 +99,23 @@ EMPTY_GUARD_MIN_SPEECH_S = 10.0
 class PipelineOptions:
     """Tunable decoding / post-processing knobs.
 
-    Every default reproduces the original (v1) pipeline so that each accuracy
-    experiment can be switched on in isolation and measured.
+    Defaults reproduce the original (v1) pipeline, except `language`, which
+    now defaults to "en" (set language="hi" for exact v1 behaviour). Each
+    option can be switched on in isolation and measured (docs/ACCURACY.md).
     """
 
     # RNG seed. Seeded per segment (seed + index) so a temperature-fallback
     # sample in one segment never perturbs another; makes runs reproducible.
     seed: int = field(default=0, metadata={"min": 0})
+    # Decoder language token. The Oriserve Hinglish fine-tunes were trained
+    # with <|en|> for romanised Hinglish: the model detects "en" with p≈1.0 on
+    # Hinglish speech and its model card decodes with language="en". Forcing
+    # "hi" (v1) silently dropped whole segments: on a 12-min dev set, empty
+    # segments fell from 10/40 to 5/40 with "en". (Silver-reference WER also
+    # improved, but the arbiters decode with "en" too, so that is supporting
+    # evidence only — docs/ACCURACY.md.) "hi" is kept as an escape hatch, and
+    # is the right choice for stock multilingual Whisper models.
+    language: str = field(default="en", metadata={"choices": ("en", "hi")})
 
     def __post_init__(self):
         # Fail fast on typos/wrong types: a mistyped value that silently ran the
@@ -372,6 +383,16 @@ class TranscriberEngine:
     ):
         self.model_id = model_id
         self.options = options or PipelineOptions()
+        if self.options.language == "en" and not model_id.startswith(
+            HINGLISH_MODEL_PREFIX
+        ):
+            warnings.warn(
+                f"language='en' is tuned for {HINGLISH_MODEL_PREFIX}* models; stock "
+                "Whisper may TRANSLATE Hindi speech to English — use "
+                "--option language=hi for other models",
+                RuntimeWarning,  # UserWarning is silenced module-wide
+                stacklevel=2,
+            )
         self.device, self.dtype = pick_device(device)
         self.prompt = prompt if prompt is not None else DEFAULT_DOMAIN_PROMPT
         self.corrections = load_corrections(corrections_path)
@@ -411,7 +432,7 @@ class TranscriberEngine:
             self.device
         )
 
-    def _decode(self, chunk, prompt_ids):
+    def _decode(self, chunk, prompt_ids, opts=None):
         """Run Whisper on one ≤30 s chunk and return the decoded text."""
         inputs = self._processor(
             chunk,
@@ -431,7 +452,7 @@ class TranscriberEngine:
             logprob_threshold=-1.0,
             no_speech_threshold=0.6,
             temperature=(0.0, 0.2, 0.4, 0.6, 0.8, 1.0),
-            language="hi",
+            language=(opts or self.options).language,
             task="transcribe",
             prompt_ids=prompt_ids,
         )
@@ -511,7 +532,7 @@ class TranscriberEngine:
             with torch.inference_mode():
                 for i, (start, end) in enumerate(segments):
                     torch.manual_seed(opts.seed + i)
-                    seg_text = self._decode(audio_np[start:end], prompt_ids)
+                    seg_text = self._decode(audio_np[start:end], prompt_ids, opts)
                     kept = bool(seg_text) and not is_nan_artifact(seg_text)
                     if kept:
                         results.append(seg_text)
