@@ -1,0 +1,24 @@
+name: Release
+
+# Push a tag like v6.0.0 → builds "Install Hinglish Transcriber" on macOS and
+# attaches the zip to a GitHub Release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check VERSION matches the tag
+        run: test "v$(cat VERSION)" = "${GITHUB_REF_NAME}"
+      - name: Build the installer app
+        run: installer/build-app.sh
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.zip --title "Hinglish Transcriber $GITHUB_REF_NAME" --notes-file installer/RELEASE_NOTES.md

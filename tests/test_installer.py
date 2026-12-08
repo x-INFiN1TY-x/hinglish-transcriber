@@ -1,0 +1,229 @@
+"""Tests for installer/install.sh — the real script against a fake uv/Python in a
+sandboxed HOME (no downloads, no launchd, never touches a real installation)."""
+
+import hashlib
+import os
+import subprocess
+import sys
+import tarfile
+
+import pytest
+
+pytestmark = pytest.mark.skipif(sys.platform != "darwin", reason="macOS installer")
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+INSTALL = os.path.join(ROOT, "installer", "install.sh")
+GUI_STEPS = "app watcher voicememos healthcheck selftest"
+
+FAKE_UV = r"""#!/bin/bash
+echo "uv $*" >> "$FAKE_CALLS"
+case "$1" in
+  --version) echo "uv 0.13.13" ;;
+  python) exit 0 ;;
+  venv)
+    dir="${@: -1}"; mkdir -p "$dir/bin"
+    cat > "$dir/bin/python" <<'PY'
+#!/bin/bash
+VENV="$(cd "$(dirname "$0")/.." && pwd)"
+code="${2:-}"
+case "$code" in
+  *sys.version_info*) exit 0 ;;
+  *"import torch"*) [ -e "$VENV/.pkgs" ] ;;
+  *local_files_only*) [ -e "$VENV/.model" ] ;;
+  *snapshot_download*) : > "$VENV/.model" ;;
+esac
+PY
+    chmod +x "$dir/bin/python" ;;
+  pip)
+    [ -n "${FAKE_PIP_FAIL:-}" ] && exit 1
+    py=""; prev=""
+    for a in "$@"; do [ "$prev" = "--python" ] && py="$a"; prev="$a"; done
+    : > "$(dirname "$(dirname "$py")")/.pkgs" ;;
+esac
+"""
+
+
+@pytest.fixture
+def env(tmp_path):
+    pkg = tmp_path / "uvpkg" / "uv-aarch64-apple-darwin"
+    pkg.mkdir(parents=True)
+    (pkg / "uv").write_text(FAKE_UV)
+    (pkg / "uv").chmod(0o755)
+    tgz = tmp_path / "uv.tgz"
+    with tarfile.open(tgz, "w:gz") as t:
+        t.add(pkg, arcname="uv-aarch64-apple-darwin")
+    home = tmp_path / "home"
+    home.mkdir()
+    e = dict(
+        os.environ,
+        HOME=str(home),
+        HT_UV_URL=f"file://{tgz}",
+        HT_UV_SHA256=hashlib.sha256(tgz.read_bytes()).hexdigest(),
+        HT_MIN_FREE_GB="0",
+        HT_RETRY_DELAY="0",
+        HT_SKIP_STEPS=GUI_STEPS,
+        HT_NO_GUI="1",
+        HT_LABEL_PREFIX="test.hinglish-transcriber",
+        FAKE_CALLS=str(tmp_path / "calls"),
+    )
+    for k in ("XDG_STATE_HOME", "HINGLISH_CONFIG_DIR", "HT_APP_HOME", "HT_LOG_DIR"):
+        e.pop(k, None)
+    app_home = home / "Library" / "Application Support" / "Hinglish Transcriber"
+    return e, tmp_path, app_home
+
+
+def _inst(e, *args):
+    return subprocess.run(
+        ["bash", INSTALL, *args], env=e, capture_output=True, text=True, timeout=120
+    )
+
+
+def _log(app_home):
+    return (
+        app_home.parent.parent / "Logs" / "Hinglish Transcriber" / "install.log"
+    ).read_text()
+
+
+def test_fresh_install_then_rerun_changes_nothing(env):
+    e, tmp, app = env
+    r = _inst(e, "install", "--skip-model")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (app / "bin" / "uv").exists() and (app / "venv" / ".pkgs").exists()
+    cur = app / "current"
+    assert (
+        cur.is_symlink()
+        and (cur / ".installed").exists()
+        and (cur / ".manifest").exists()
+    )
+    assert (
+        os.readlink(cur)
+        == "releases/" + open(os.path.join(ROOT, "VERSION")).read().strip()
+    )
+    assert not (cur / "tests").exists() and not (cur / ".git").exists()
+    before = _log(app).count("applying")
+    r = _inst(e, "install", "--skip-model")
+    assert r.returncode == 0 and _log(app).count("applying") == before  # nothing redone
+
+
+def test_bad_checksum_download_is_never_installed(env):
+    e, tmp, app = env
+    e["HT_UV_SHA256"] = "0" * 64
+    r = _inst(e, "install", "--skip-model")
+    assert r.returncode == 1 and "security check" in r.stderr
+    assert (
+        not (app / "bin" / "uv").exists()
+        and not (app / "downloads" / "uv.tgz").exists()
+    )
+
+
+def test_failed_install_resumes_where_it_stopped(env):
+    e, tmp, app = env
+    e["FAKE_PIP_FAIL"] = "1"
+    r = _inst(e, "install", "--skip-model")
+    assert r.returncode == 1 and "speech-recognition software" in r.stderr
+    del e["FAKE_PIP_FAIL"]
+    calls_before = (tmp / "calls").read_text().count("uv venv")
+    r = _inst(e, "install", "--skip-model")
+    assert r.returncode == 0, r.stderr
+    assert (tmp / "calls").read_text().count(
+        "uv venv"
+    ) == calls_before  # python not redone
+
+
+def test_doctor_detects_and_repair_fixes_broken_packages_and_model(env):
+    e, tmp, app = env
+    assert _inst(e, "install").returncode == 0  # model step uses the fake python
+    (app / "venv" / ".pkgs").unlink()
+    (app / "venv" / ".model").unlink()
+    r = _inst(e, "doctor")
+    assert r.returncode == 1 and "BROKEN  Installing speech-recognition" in r.stdout
+    assert "BROKEN  Downloading the Hinglish speech model" in r.stdout
+    assert _inst(e, "repair").returncode == 0
+    assert _inst(e, "doctor").returncode == 0
+
+
+def test_damaged_app_files_are_detected_and_restored_from_the_source(env):
+    e, tmp, app = env
+    assert _inst(e, "install", "--skip-model").returncode == 0
+    victim = app / "current" / "engine.py"
+    victim.write_text("# damaged\n")
+    assert _inst(e, "doctor", "--skip-model").returncode == 1
+    assert _inst(e, "repair", "--skip-model").returncode == 0
+    assert victim.read_text() == open(os.path.join(ROOT, "engine.py")).read()
+    # Repairing from the damaged copy itself cannot work: say so clearly.
+    victim.write_text("# damaged\n")
+    r = _inst(e, "repair", "--skip-model", "--source", str(app / "current"))
+    assert r.returncode == 1 and "damaged" in r.stderr
+
+
+def test_update_switches_atomically_and_keeps_one_rollback(env):
+    e, tmp, app = env
+    src = tmp / "src"
+    subprocess.run(["cp", "-R", ROOT, str(src)], check=True)
+    for ver in ("7.0.0", "7.1.0", "7.2.0"):
+        (src / "VERSION").write_text(ver + "\n")
+        assert _inst(e, "install", "--skip-model", "--source", str(src)).returncode == 0
+        assert os.readlink(app / "current") == f"releases/{ver}"
+    kept = sorted(
+        p.name for p in (app / "releases").iterdir() if not p.name.startswith(".")
+    )
+    assert kept == ["7.1.0", "7.2.0"]
+
+
+def test_uninstall_removes_the_app_but_never_recordings(env):
+    e, tmp, app = env
+    assert _inst(e, "install", "--skip-model").returncode == 0
+    rec = tmp / "home" / "Hinglish Transcriber" / "meeting.m4a"
+    rec.parent.mkdir(parents=True)
+    rec.write_bytes(b"audio")
+    r = _inst(e, "uninstall")
+    assert r.returncode == 0 and "not touched" in r.stdout
+    assert not app.exists() and rec.exists()
+
+
+def test_read_only_commands_have_no_side_effects(env):
+    e, tmp, app = env
+    assert _inst(e, "steps").stdout.splitlines()[0].startswith("preflight\t")
+    assert _inst(e, "where").stdout.strip() == str(
+        tmp / "home" / "Hinglish Transcriber"
+    )
+    assert not (tmp / "home" / "Library").exists()
+
+
+def test_only_one_installer_runs_at_a_time(env):
+    e, tmp, app = env
+    lock = app / ".install.lock"
+    lock.mkdir(parents=True)
+    (lock / "pid").write_text(str(os.getpid()))  # a live process holds it
+    r = _inst(e, "install", "--skip-model")
+    assert r.returncode == 75 and "already running" in r.stderr
+
+
+def test_step_mode_reports_only_the_plain_english_reason(env):
+    e, tmp, app = env
+    e["HT_UV_SHA256"] = "0" * 64
+    r = _inst(e, "step", "uv")
+    assert r.returncode == 1
+    assert (
+        r.stderr.strip()
+        == "The downloaded Python manager failed its security check. Please try again."
+    )
+
+
+def test_app_step_builds_a_droplet_pointing_at_the_installed_launcher(env):
+    e, tmp, app = env
+    apps = tmp / "Applications"
+    e.update(
+        HT_APPS_DIR=str(apps), HT_SKIP_STEPS="watcher voicememos healthcheck selftest"
+    )
+    assert _inst(e, "install", "--skip-model").returncode == 0
+    droplet = apps / "Hinglish Transcriber.app"
+    script = subprocess.run(
+        ["osadecompile", str(droplet / "Contents/Resources/Scripts/main.scpt")],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    assert str(app / "current" / "scripts" / "transcribe-wrapper.sh") in script
+    assert "on open theFiles" in script
+    before = _log(app).count("step app: applying")
+    assert _inst(e, "install", "--skip-model").returncode == 0
+    assert _log(app).count("step app: applying") == before  # not rebuilt when fine

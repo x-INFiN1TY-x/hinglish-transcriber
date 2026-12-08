@@ -57,3 +57,6 @@ htmlcov/
 # Local agent/tool state
 .omc/
 !requirements-dev.txt
+
+# Built installer app (installer/build-app.sh)
+dist/
