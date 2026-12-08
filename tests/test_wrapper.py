@@ -188,3 +188,39 @@ def test_unattended_failure_notifies_without_modal_dialog(env):
     assert r.returncode == 1
     assert "Failed" in r.stderr  # notification
     assert "Transcription failed" not in r.stderr  # no blocking alert
+
+
+def test_broken_installation_is_repaired_and_the_file_retried(env):
+    e, tmp = env
+    marker = tmp / "repaired"
+    installer = tmp / "install.sh"
+    installer.write_text(
+        f'#!/bin/bash\necho "$*" >> "{tmp}/installer-calls"\n: > "{marker}"\n'
+    )
+    installer.chmod(0o755)
+    broken = tmp / "flaky-python"  # fails with an import error until "repaired"
+    broken.write_text(
+        "#!/bin/bash\n"
+        f'if [ ! -e "{marker}" ]; then echo "ModuleNotFoundError: No module named torch"; exit 1; fi\n'
+        f'exec "{tmp}/fakepy" "$@"\n'
+    )
+    broken.chmod(0o755)
+    e.update(PYTHON=str(broken), HT_INSTALLER=str(installer))
+    audio = tmp / "meeting.m4a"
+    audio.write_bytes(b"")
+    r = _run(e, audio)
+    assert r.returncode == 0, r.stderr
+    assert (tmp / "installer-calls").read_text().strip() == "repair --non-interactive"
+    assert (tmp / "meeting.txt").exists() and "Repairing" in r.stderr
+
+
+def test_ordinary_failures_do_not_trigger_repair(env):
+    e, tmp = env
+    installer = tmp / "install.sh"
+    installer.write_text(f'#!/bin/bash\n: > "{tmp}/installer-called"\n')
+    installer.chmod(0o755)
+    e["HT_INSTALLER"] = str(installer)
+    audio = tmp / "will-fail.m4a"  # fake python fails with "decoder exploded"
+    audio.write_bytes(b"")
+    assert _run(e, audio).returncode == 1
+    assert not (tmp / "installer-called").exists()

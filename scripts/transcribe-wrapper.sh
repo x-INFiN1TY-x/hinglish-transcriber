@@ -16,7 +16,9 @@
 #     per line, '#' comments, leading ~ expanded) — e.g. --prompt / --corrections;
 #   * on macOS shows notifications, opens the transcript, or shows the error.
 #
-# Environment: PYTHON (interpreter), HINGLISH_CONFIG_DIR, HT_NO_GUI=1 (no popups),
+# Environment: PYTHON (interpreter; default: the installer's private Python, then
+#              /usr/bin/python3), HINGLISH_CONFIG_DIR, HT_NO_GUI=1 (no popups),
+#              HT_NO_SELF_HEAL=1 (don't auto-repair a broken installation),
 #              HT_NO_OPEN=1 (notify but don't open the transcript),
 #              HT_UNATTENDED=1 (failures notify only — no modal dialog).
 # ─────────────────────────────────────────────────────────────────────────────
@@ -30,13 +32,20 @@ STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/hinglish-transcriber"
 # Make common ffmpeg install locations discoverable (Homebrew, MacPorts, /usr/local).
 export PATH="/opt/homebrew/bin:/opt/local/bin:/usr/local/bin:$PATH"
 
-if [ -z "${PYTHON:-}" ]; then
-    if [ "$(uname -s)" = "Darwin" ] && [ -x /usr/bin/python3 ]; then
-        PYTHON=/usr/bin/python3 # where the deps are installed on macOS
+APP_HOME="${HT_APP_HOME:-$HOME/Library/Application Support/Hinglish Transcriber}"
+resolve_python() {
+    if [ -n "${HT_PYTHON_OVERRIDE:-}" ]; then
+        PYTHON="$HT_PYTHON_OVERRIDE"
+    elif [ -x "$APP_HOME/venv/bin/python" ]; then
+        PYTHON="$APP_HOME/venv/bin/python" # the one-step installer's private Python
+    elif [ "$(uname -s)" = "Darwin" ] && [ -x /usr/bin/python3 ]; then
+        PYTHON=/usr/bin/python3
     else
         PYTHON=python3
     fi
-fi
+}
+HT_PYTHON_OVERRIDE="${PYTHON:-}" # an explicit PYTHON always wins
+resolve_python
 
 gui() { [ "$(uname -s)" = "Darwin" ] && [ -z "${HT_NO_GUI:-}" ]; }
 as_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; } # AppleScript-safe
@@ -49,8 +58,10 @@ alert() { # $1 = message
     osascript -e "display dialog \"$(as_escape "$1")\" with title \"Transcriber Error\" buttons {\"OK\"} default button \"OK\" with icon stop" >/dev/null 2>&1 || true
 }
 
-if ! command -v ffmpeg >/dev/null 2>&1; then
-    alert "ffmpeg not found. Install it with:  brew install ffmpeg  (macOS)  or  sudo apt install ffmpeg  (Linux)"
+# ffmpeg: on PATH, or bundled with the installer's Python (imageio-ffmpeg).
+if ! command -v ffmpeg >/dev/null 2>&1 &&
+    ! "$PYTHON" -c "import imageio_ffmpeg" >/dev/null 2>&1; then
+    alert "ffmpeg not found. Re-run the Hinglish Transcriber installer, or install ffmpeg (brew install ffmpeg / sudo apt install ffmpeg)."
     exit 1
 fi
 
@@ -122,6 +133,28 @@ START="$STATE_DIR/.started.$$" # touched once the lock is held; outputs must be 
 trap 'rm -f "$START"' EXIT
 STATUS=0
 locked "$START" "${ENGINE[@]}" "$@" >"$LOG" 2>&1 || STATUS=$?
+
+# Self-heal: if the run failed because the INSTALLATION is broken (a missing
+# package, model or ffmpeg), repair it once and retry the same file.
+INSTALLER="${HT_INSTALLER:-}"
+if [ -z "$INSTALLER" ] && [ -f "$REPO_DIR/.installed" ]; then
+    INSTALLER="$REPO_DIR/installer/install.sh"
+fi
+if [ $STATUS -ne 0 ] && [ -n "$INSTALLER" ] && [ -x "$INSTALLER" ] &&
+    [ -z "${HT_NO_SELF_HEAL:-}" ] &&
+    grep -qE "No module named|ModuleNotFoundError|ImportError|Failed to load model|ffmpeg not found|Library not loaded|cannot open shared object" "$LOG"; then
+    notify "$NAME" "Repairing the installation, then retrying… 🔧"
+    echo "=== self-heal: $INSTALLER repair ===" >>"$LOG"
+    if "$INSTALLER" repair --non-interactive >>"$LOG" 2>&1; then
+        echo "=== self-heal: retrying ===" >>"$LOG"
+        resolve_python # the repair may have (re)created the private Python
+        ENGINE[0]="$PYTHON"
+        STATUS=0
+        locked "$START" "${ENGINE[@]}" "$@" >>"$LOG" 2>&1 || STATUS=$?
+    else
+        echo "=== self-heal: repair failed ===" >>"$LOG"
+    fi
+fi
 
 if [ $STATUS -eq 0 ]; then
     # --output may come from transcriber.args or the command line, as
