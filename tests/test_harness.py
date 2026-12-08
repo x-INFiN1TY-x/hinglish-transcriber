@@ -82,7 +82,7 @@ def test_compare_rejects_too_slow(tmp_path):
 
 def test_unreviewed_reference_is_refused(tmp_path):
     home = _home(tmp_path, {"a": (REF, 1.0)})
-    with open(f"{home}/eval/refs/c1.txt", "a") as f:
+    with open(f"{home}/eval/refs/c1.txt", "a", encoding="utf-8") as f:
         f.write("[01:00] <<MODEL SKIPPED — LISTEN>>\n")
     with pytest.raises(ValueError, match="un-reviewed"):
         h.score_run(home, "a")
@@ -90,7 +90,7 @@ def test_unreviewed_reference_is_refused(tmp_path):
 
 def test_reference_without_review_mark_is_refused(tmp_path):
     home = _home(tmp_path, {"a": (REF, 1.0)})
-    with open(f"{home}/eval/refs/c1.txt", "w") as f:
+    with open(f"{home}/eval/refs/c1.txt", "w", encoding="utf-8") as f:
         f.write("# REVIEWED: no\n" + "\n".join(REF))
     with pytest.raises(ValueError, match="not marked"):
         h.score_run(home, "a")
@@ -98,7 +98,7 @@ def test_reference_without_review_mark_is_refused(tmp_path):
 
 def test_review_mark_tolerates_trailing_text(tmp_path):
     home = _home(tmp_path, {"a": (REF, 1.0)})
-    with open(f"{home}/eval/refs/c1.txt", "w") as f:
+    with open(f"{home}/eval/refs/c1.txt", "w", encoding="utf-8") as f:
         f.write("# REVIEWED: yes   <- change to 'yes' when done\n" + "\n".join(REF))
     assert h.score_run(home, "a")["wer_loose"] == 0
 
@@ -169,7 +169,7 @@ class _FakeEngine:
             raise engine.EmptyTranscriptError("nothing decoded")
         if name.startswith("boom"):
             raise RuntimeError("crash")
-        with open(output, "w") as f:
+        with open(output, "w", encoding="utf-8") as f:
             f.write("hello")
         return {"text": "hello", "segments": [{"start": 0.0, "end": 1.0, "text": "hello"}], "n_segments": 1,
                 "audio_dur": 1.0, "timing": {"infer": 0.1}}  # fmt: skip
