@@ -116,7 +116,7 @@ locked() { # locked MARKER CMD...: take LOCKFILE, touch MARKER, exec CMD
             fcntl($fh, F_SETFD, 0) or die "fcntl: $!\n";
             open(my $m, ">", $mark) or die "marker: $!\n";
             close($m);
-            exec { $ARGV[0] } @ARGV or die "exec: $!\n";
+            exec { $ARGV[0] } @ARGV or die "exec $ARGV[0]: $!\n";
         ' "$LOCKFILE" "$marker" "$@"
     fi
 }
@@ -138,20 +138,33 @@ notify "$NAME" "Starting transcription… ⏳"
 START="$STATE_DIR/.started.$$" # touched once the lock is held; outputs must be newer
 trap 'rm -f "$START"' EXIT
 STATUS=0
-locked "$START" "${ENGINE[@]}" "$@" >"$LOG" 2>&1 || STATUS=$?
+BROKEN_ENV=0
+if [ ! -x "$PYTHON" ] && [ "${PYTHON#*/}" != "$PYTHON" ]; then
+    # The interpreter itself is missing — don't depend on how the lock helper
+    # words its exec error; go straight to the self-heal below.
+    echo "the Python interpreter is missing: $PYTHON" >"$LOG"
+    STATUS=127
+    BROKEN_ENV=1
+else
+    locked "$START" "${ENGINE[@]}" "$@" >"$LOG" 2>&1 || STATUS=$?
+fi
 
 # Self-heal: if the run failed because the INSTALLATION is broken (a missing
-# package, model or ffmpeg), repair it once and retry the same file.
+# interpreter, package, model or ffmpeg), repair it once and retry the same
+# file. At most once an hour, so a batch of files can't trigger a repair each.
 INSTALLER="${HT_INSTALLER:-}"
 if [ -z "$INSTALLER" ] && [ -f "$REPO_DIR/.installed" ]; then
     INSTALLER="$REPO_DIR/installer/install.sh"
 fi
-if [ $STATUS -ne 0 ] && [ -n "$INSTALLER" ] && [ -x "$INSTALLER" ] &&
+HEAL_STAMP="$STATE_DIR/self-heal.stamp"
+if [ $STATUS -ne 0 ] && [ -n "$INSTALLER" ] && [ -f "$INSTALLER" ] &&
     [ -z "${HT_NO_SELF_HEAL:-}" ] &&
-    grep -qE "No module named|ModuleNotFoundError|ImportError|Failed to load model|ffmpeg not found|Library not loaded|cannot open shared object|venv/bin/python: No such file" "$LOG"; then
+    { [ ! -f "$HEAL_STAMP" ] || [ -n "$(find "$HEAL_STAMP" -mmin +60 2>/dev/null)" ]; } &&
+    { [ $BROKEN_ENV -eq 1 ] || grep -qE "No module named|ModuleNotFoundError|ImportError|Failed to load model|ffmpeg not found|Library not loaded|cannot open shared object|exec .*: No such file" "$LOG"; }; then
+    touch "$HEAL_STAMP"
     notify "$NAME" "Repairing the installation, then retrying… 🔧"
     echo "=== self-heal: $INSTALLER repair ===" >>"$LOG"
-    if "$INSTALLER" repair --non-interactive >>"$LOG" 2>&1; then
+    if /bin/bash "$INSTALLER" repair --non-interactive >>"$LOG" 2>&1; then
         echo "=== self-heal: retrying ===" >>"$LOG"
         resolve_python # the repair may have (re)created the private Python
         ENGINE[0]="$PYTHON"

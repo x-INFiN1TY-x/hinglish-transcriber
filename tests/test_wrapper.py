@@ -224,3 +224,33 @@ def test_ordinary_failures_do_not_trigger_repair(env):
     audio.write_bytes(b"")
     assert _run(e, audio).returncode == 1
     assert not (tmp / "installer-called").exists()
+
+
+def test_missing_interpreter_goes_straight_to_self_heal(env):
+    e, tmp = env
+    python = tmp / "venv-python"  # missing until the "repair" creates it
+    installer = tmp / "install.sh"
+    installer.write_text(
+        f'#!/bin/bash\necho "$*" >> "{tmp}/installer-calls"\n'
+        f'cp "{tmp}/fakepy" "{python}" && chmod +x "{python}"\n'
+    )
+    e.update(PYTHON=str(python), HT_INSTALLER=str(installer))
+    audio = tmp / "meeting.m4a"
+    audio.write_bytes(b"")
+    r = _run(e, audio)
+    assert r.returncode == 0, r.stderr
+    assert (tmp / "installer-calls").read_text().strip() == "repair --non-interactive"
+    assert (tmp / "meeting.txt").exists()
+
+
+def test_self_heal_runs_at_most_once_an_hour(env):
+    e, tmp = env
+    installer = tmp / "install.sh"
+    installer.write_text(
+        f'#!/bin/bash\necho x >> "{tmp}/installer-calls"\n'
+    )  # repairs nothing
+    e.update(PYTHON=str(tmp / "missing-python"), HT_INSTALLER=str(installer))
+    for name in ("a.m4a", "b.m4a"):
+        (tmp / name).write_bytes(b"")
+        assert _run(e, tmp / name).returncode != 0
+    assert (tmp / "installer-calls").read_text().count("x") == 1
