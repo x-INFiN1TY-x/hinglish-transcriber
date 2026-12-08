@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### Added
+- **Folder watcher (macOS)** — `scripts/install-watcher.sh DIR` transcribes new
+  recordings automatically and opens the transcript (LaunchAgent + a tiny applet
+  that holds the folder permission; backlog untouched; files still being
+  written are waited for; changed files retried at most 3 times; edited
+  transcripts never overwritten). `--voice-memos` also imports new Voice Memos
+  recordings (iPhone ones included) — needs Full Disk Access for the applet; read
+  the security trade-off in `docs/WATCHER.md` first.
+- **Accuracy harness** (`evaluation/`, see `docs/ACCURACY.md`) — Hinglish-aware
+  WER/CER (romanisation folding), term recall/precision, paired block bootstrap,
+  atomic experiment runs, and a pre-registered keep/reject rule.
+- `PipelineOptions` (+ `--option key=value`): typed, validated decoding knobs
+  whose defaults reproduce the original pipeline exactly; per-segment seeding
+  makes runs reproducible (temperature fallback used to sample unseeded).
+- Launcher (`scripts/transcribe-wrapper.sh`): one transcription at a time,
+  per-run logs, default args from `~/.config/hinglish-transcriber/transcriber.args`.
 - **SRT/VTT/JSON export** (`formats.py` + `--format txt,srt,vtt,json` on the CLI
   and daemon) — per-segment timestamps written as subtitles or JSON.
 - **Expanded test suite → 62 tests** with property-based (Hypothesis), golden-file,
@@ -33,6 +48,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   matrix (Ubuntu / macOS / Windows × Python 3.9 & 3.12) plus a `black` lint job.
 - `requirements-dev.txt` for development/test dependencies.
 - Code-review report at `docs/CODE-REVIEW.md`.
+
+### Fixed (accuracy-study groundwork)
+- **Decoder language token is now `en` (was `hi`).** This fine-tune was trained
+  with `<|en|>` for romanised Hinglish (it detects `en` with p≈1.0, and its
+  model card decodes with `en`); forcing `hi` silently dropped whole segments
+  (empty segments 10/40 → 5/40 on the dev set; silver-reference WER also fell
+  ~2.4 pt, though the arbiters share the `en` token). `--option language=hi`
+  restores the old behaviour and is right for stock Whisper models.
+- The engine no longer writes a 0-byte transcript when VAD found speech but
+  nothing decoded — it raises `EmptyTranscriptError` (and drops the model's
+  literal `nan.` artifact, not only exact `nan`).
+- Launcher: `set -e` exited before failures could be reported; concurrent
+  drops each loaded the model in parallel; a stale `.txt` could be reported as new.
+- `format_timestamp` overflowed on huge finite values (found by Hypothesis).
+- `requirements-dev.txt` was ignored by the `*.txt` rule, so CI could not install it.
 
 ### Fixed (from the internal code review — see docs/CODE-REVIEW.md)
 - **CRITICAL** — On CUDA (`fp16`), the processor output was cast wholesale with
