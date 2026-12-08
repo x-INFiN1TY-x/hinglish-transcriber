@@ -46,6 +46,8 @@ resolve_python() {
 }
 HT_PYTHON_OVERRIDE="${PYTHON:-}" # an explicit PYTHON always wins
 resolve_python
+# An installed copy has its model pinned and downloaded: never touch the network.
+[ -f "$REPO_DIR/.installed" ] && export HF_HUB_OFFLINE=1
 
 gui() { [ "$(uname -s)" = "Darwin" ] && [ -z "${HT_NO_GUI:-}" ]; }
 as_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; } # AppleScript-safe

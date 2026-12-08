@@ -55,6 +55,10 @@ G, Y, C, M, RED = "\033[92m", "\033[93m", "\033[96m", "\033[95m", "\033[91m"
 # Defaults / configuration
 # ─────────────────────────────────────────────────────────────────────────────
 DEFAULT_MODEL_ID = "Oriserve/Whisper-Hindi2Hinglish-Apex"
+# Pinned, tested revision of the default model (the installer downloads exactly
+# this one, and offline loading needs an explicit revision). Other models load
+# their default branch.
+DEFAULT_MODEL_REVISION = "f3214eed20b4e4d4144e739982d911f87b9cb223"
 HINGLISH_MODEL_PREFIX = "Oriserve/Whisper-Hindi2Hinglish"  # trained with <|en|>
 AUDIO_EXTS = ("m4a", "mp3", "wav", "flac", "ogg", "aac", "webm", "mp4", "wma")
 
@@ -448,9 +452,13 @@ class TranscriberEngine:
         try:
             # nosec B615: model id is user-configurable via --model; a fixed
             # revision pin is intentionally not applied so users can pick models.
-            self._processor = AutoProcessor.from_pretrained(self.model_id)  # nosec B615
+            rev = DEFAULT_MODEL_REVISION if self.model_id == DEFAULT_MODEL_ID else None
+            self._processor = AutoProcessor.from_pretrained(  # nosec B615
+                self.model_id, revision=rev
+            )
             self._model = AutoModelForSpeechSeq2Seq.from_pretrained(  # nosec B615
                 self.model_id,
+                revision=rev,
                 dtype=self.dtype,
                 low_cpu_mem_usage=True,
                 use_safetensors=True,
