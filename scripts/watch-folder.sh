@@ -75,7 +75,7 @@ mkdir -p "$STATE_DIR"
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }
 # Keep the log (launchd appends our stdout to it) bounded: rotate at 1 MB.
 WLOG="$STATE_DIR/watch.log"
-if [ -f "$WLOG" ] && [ "$(stat -f %z "$WLOG" 2>/dev/null || echo 0)" -gt 1048576 ]; then
+if [ -f "$WLOG" ] && [ "$(wc -c <"$WLOG" | tr -d ' ')" -gt 1048576 ]; then
     mv -f "$WLOG" "$WLOG.1"
 fi
 notify_err() {
@@ -106,8 +106,15 @@ audio_files() { # one path per line, non-recursive, no hidden files
         case " $EXTS " in *" $lower "*) printf '%s\n' "$f" ;; esac
     done
 }
-size_of() { stat -f %z "$1" 2>/dev/null || stat -c %s "$1" 2>/dev/null || echo -1; }
-mtime_of() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo -1; }
+# GNU stat (Linux) vs BSD stat (macOS). Probe once: on Linux `stat -f` means
+# "file system status" and prints garbage instead of failing.
+if stat -c %s / >/dev/null 2>&1; then
+    size_of() { stat -c %s "$1" 2>/dev/null || echo -1; }
+    mtime_of() { stat -c %Y "$1" 2>/dev/null || echo -1; }
+else
+    size_of() { stat -f %z "$1" 2>/dev/null || echo -1; }
+    mtime_of() { stat -f %m "$1" 2>/dev/null || echo -1; }
+fi
 entry_of() { P="$1" awk -F'\t' '$1 == ENVIRON["P"] { print; exit }' "$SEEN"; } # path → line
 field() { printf '%s' "$1" | cut -f"$2"; }
 put_entry() { # put_entry PATH SIZE MTIME N — replace any line for PATH

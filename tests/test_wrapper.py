@@ -42,6 +42,10 @@ def env(tmp_path):
     fake.chmod(0o755)
     cfg = tmp_path / "cfg"
     cfg.mkdir()
+    bin_dir = tmp_path / "bin"  # the launcher requires ffmpeg on PATH; CI has none
+    bin_dir.mkdir()
+    (bin_dir / "ffmpeg").write_text("#!/bin/sh\nexit 0\n")
+    (bin_dir / "ffmpeg").chmod(0o755)
     e = dict(
         os.environ,
         PYTHON=str(fake),
@@ -50,6 +54,7 @@ def env(tmp_path):
         XDG_STATE_HOME=str(tmp_path / "state"),
         HOME=str(tmp_path),
         HT_TRACE=str(tmp_path / "trace"),
+        PATH=f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
     )
     return e, tmp_path
 

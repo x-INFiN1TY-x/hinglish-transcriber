@@ -323,7 +323,9 @@ def make_silver(home, run_name, name):
     the tie-breaker. They never mix with eval/refs/. Clips the arbiter failed on
     are skipped (an empty silver file would score every word as an insertion).
     """
-    with open(os.path.join(eval_dir(home), "runs", run_name, "summary.json")) as f:
+    with open(
+        os.path.join(eval_dir(home), "runs", run_name, "summary.json"), encoding="utf-8"
+    ) as f:
         summary = json.load(f)
     if not summary.get("complete"):
         raise ValueError(f"run {run_name!r} is incomplete")
@@ -340,7 +342,10 @@ def make_silver(home, run_name, name):
                 os.remove(target)  # never keep a stale silver ref for a failed clip
             print(f"  silver: {cid} SKIPPED (arbiter failed: {err})")
             continue
-        with open(os.path.join(eval_dir(home), "runs", run_name, f"{cid}.json")) as f:
+        with open(
+            os.path.join(eval_dir(home), "runs", run_name, f"{cid}.json"),
+            encoding="utf-8",
+        ) as f:
             r = json.load(f)
         lines = [f"{SILVER_MARK}: run {run_name} ({model}); NOT human-reviewed"]
         lines += [
@@ -404,7 +409,9 @@ def score_run(home, run_name, refs="refs"):
     terms = (
         [] if is_silver(refs) else load_terms(os.path.join(eval_dir(home), "terms.txt"))
     )
-    with open(os.path.join(eval_dir(home), "runs", run_name, "summary.json")) as f:
+    with open(
+        os.path.join(eval_dir(home), "runs", run_name, "summary.json"), encoding="utf-8"
+    ) as f:
         summary = json.load(f)
     if not summary.get("complete"):
         raise ValueError(f"run {run_name!r} is incomplete — re-run it")

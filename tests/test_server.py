@@ -148,6 +148,12 @@ def test_nonexistent_path_rejected(monkeypatch, tmp_path):
 
 def test_path_outside_allowlist_rejected(monkeypatch, tmp_path):
     """C-3: a real file outside the allowlist must be refused."""
+    # The server always allows the home dir; on Windows the temp dir lives
+    # inside it, so give this test its own home outside tmp_path's files.
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
     srv, th, _ = _start(monkeypatch, tmp_path, FakeEngine())
     try:
         outside = tmp_path / "outside.wav"  # exists but NOT under allowed/

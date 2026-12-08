@@ -16,15 +16,20 @@ def _home(tmp_path, runs):
     """Build a fake private data dir with one clip, refs, and given runs."""
     ev = tmp_path / "eval"
     (ev / "refs").mkdir(parents=True)
-    (ev / "manifest.json").write_text(json.dumps([{"id": "c1"}]))
-    (ev / "refs" / "c1.txt").write_text("# REVIEWED: yes\n" + "\n".join(REF) + "\n")
-    (ev / "terms.txt").write_text("# terms\nKubernetes cluster\nmemory leak\n")
+    (ev / "manifest.json").write_text(json.dumps([{"id": "c1"}]), encoding="utf-8")
+    (ev / "refs" / "c1.txt").write_text(
+        "# REVIEWED: yes\n" + "\n".join(REF) + "\n", encoding="utf-8"
+    )
+    (ev / "terms.txt").write_text(
+        "# terms\nKubernetes cluster\nmemory leak\n", encoding="utf-8"
+    )
     for name, (lines, infer_s) in runs.items():
         d = ev / "runs" / name
         d.mkdir(parents=True)
-        (d / "c1.txt").write_text(" ".join(lines))
+        (d / "c1.txt").write_text(" ".join(lines), encoding="utf-8")
         (d / "summary.json").write_text(
-            json.dumps({"complete": True, "clips": {"c1": {"infer_s": infer_s}}})
+            json.dumps({"complete": True, "clips": {"c1": {"infer_s": infer_s}}}),
+            encoding="utf-8",
         )
     return str(tmp_path)
 
@@ -39,7 +44,7 @@ def _bad(lines, every=1):
 
 def test_load_terms_skips_comments_and_blanks(tmp_path):
     p = tmp_path / "g.txt"
-    p.write_text("# header\nAPI\n\n load balancer  # inline\n")
+    p.write_text("# header\nAPI\n\n load balancer  # inline\n", encoding="utf-8")
     assert h.load_terms(str(p)) == ["API", "load balancer"]
     assert h.load_terms(str(tmp_path / "missing.txt")) == []
 
@@ -100,7 +105,9 @@ def test_review_mark_tolerates_trailing_text(tmp_path):
 
 def test_incomplete_run_is_refused(tmp_path):
     home = _home(tmp_path, {"a": (REF, 1.0)})
-    (tmp_path / "eval" / "runs" / "a" / "summary.json").write_text('{"clips": {}}')
+    (tmp_path / "eval" / "runs" / "a" / "summary.json").write_text(
+        '{"clips": {}}', encoding="utf-8"
+    )
     with pytest.raises(ValueError, match="incomplete"):
         h.score_run(home, "a")
 
@@ -109,18 +116,26 @@ def _multi_clip_home(tmp_path, n_clips, bad_a, bad_b):
     """n clips; bad_x = set of clip indices where run x has errors."""
     ev = tmp_path / "eval"
     (ev / "refs").mkdir(parents=True)
-    (ev / "terms.txt").write_text("")
+    (ev / "terms.txt").write_text("", encoding="utf-8")
     ids = [f"c{i}" for i in range(n_clips)]
-    (ev / "manifest.json").write_text(json.dumps([{"id": c} for c in ids]))
+    (ev / "manifest.json").write_text(
+        json.dumps([{"id": c} for c in ids]), encoding="utf-8"
+    )
     for c in ids:
-        (ev / "refs" / f"{c}.txt").write_text("# REVIEWED: yes\n" + "\n".join(REF))
+        (ev / "refs" / f"{c}.txt").write_text(
+            "# REVIEWED: yes\n" + "\n".join(REF), encoding="utf-8"
+        )
     for run, bad in (("a", bad_a), ("b", bad_b)):
         d = ev / "runs" / run
         d.mkdir(parents=True)
         for i, c in enumerate(ids):
-            (d / f"{c}.txt").write_text(" ".join(_bad(REF) if i in bad else REF))
+            (d / f"{c}.txt").write_text(
+                " ".join(_bad(REF) if i in bad else REF), encoding="utf-8"
+            )
         clips = {c: {"infer_s": 1.0} for c in ids}
-        (d / "summary.json").write_text(json.dumps({"complete": True, "clips": clips}))
+        (d / "summary.json").write_text(
+            json.dumps({"complete": True, "clips": clips}), encoding="utf-8"
+        )
     return str(tmp_path)
 
 
@@ -162,10 +177,12 @@ class _FakeEngine:
 
 def _run_home(tmp_path, clip_ids):
     (tmp_path / "experiments").mkdir()
-    (tmp_path / "experiments" / "x.json").write_text('{"options": {}}')
+    (tmp_path / "experiments" / "x.json").write_text(
+        '{"options": {}}', encoding="utf-8"
+    )
     (tmp_path / "eval").mkdir()
     (tmp_path / "eval" / "manifest.json").write_text(
-        json.dumps([{"id": c} for c in clip_ids])
+        json.dumps([{"id": c} for c in clip_ids]), encoding="utf-8"
     )
     return str(tmp_path)
 
@@ -179,7 +196,7 @@ def test_run_records_empty_transcript_and_completes(tmp_path, monkeypatch):
     assert s["complete"] and s["prompt"] == "default prompt"
     assert s["clips"]["empty2"]["error"] == "nothing decoded"
     run_dir = tmp_path / "eval" / "runs" / "x"
-    assert (run_dir / "empty2.txt").read_text().strip() == ""
+    assert (run_dir / "empty2.txt").read_text(encoding="utf-8").strip() == ""
 
 
 def test_crashed_run_leaves_previous_results_intact(tmp_path, monkeypatch):
@@ -189,12 +206,14 @@ def test_crashed_run_leaves_previous_results_intact(tmp_path, monkeypatch):
     home = _run_home(tmp_path, ["ok1"])
     h.run(home, "x")
     (tmp_path / "eval" / "manifest.json").write_text(
-        json.dumps([{"id": "ok1"}, {"id": "boom"}])
+        json.dumps([{"id": "ok1"}, {"id": "boom"}]), encoding="utf-8"
     )
     with pytest.raises(RuntimeError):
         h.run(home, "x")
     runs = tmp_path / "eval" / "runs"
-    assert json.loads((runs / "x" / "summary.json").read_text())["complete"]
+    assert json.loads((runs / "x" / "summary.json").read_text(encoding="utf-8"))[
+        "complete"
+    ]
     assert sorted(p.name for p in runs.iterdir()) == ["x"]  # temp dirs cleaned up
 
 
@@ -216,7 +235,9 @@ def test_failed_final_swap_restores_previous_run(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         h.run(home, "x")
     runs = tmp_path / "eval" / "runs"
-    assert json.loads((runs / "x" / "summary.json").read_text())["complete"]
+    assert json.loads((runs / "x" / "summary.json").read_text(encoding="utf-8"))[
+        "complete"
+    ]
     assert sorted(p.name for p in runs.iterdir()) == ["x"]
 
 
@@ -226,22 +247,27 @@ def test_silver_refs_are_separate_and_marked(tmp_path, monkeypatch):
     monkeypatch.setattr(engine, "TranscriberEngine", _FakeEngine)
     home = _run_home(tmp_path, ["ok1"])
     (tmp_path / "experiments" / "arb.json").write_text(
-        '{"model_id": "other/model", "no_prompt": true, "options": {}}'
+        '{"model_id": "other/model", "no_prompt": true, "options": {}}',
+        encoding="utf-8",
     )
     kwargs, _ = h.load_experiment(home, "arb")
     assert kwargs["model_id"] == "other/model" and kwargs["prompt"] == ""
     h.run(home, "arb")
     run_json = tmp_path / "eval" / "runs" / "arb" / "ok1.json"
-    r = json.loads(run_json.read_text())
+    r = json.loads(run_json.read_text(encoding="utf-8"))
     r["segments"] = [{"start": 0.0, "end": 1.0, "text": "hello"}]
-    run_json.write_text(json.dumps(r))
+    run_json.write_text(json.dumps(r), encoding="utf-8")
     h.make_silver(home, "arb", "a")
-    silver = (tmp_path / "eval" / "silver" / "a" / "ok1.txt").read_text()
+    silver = (tmp_path / "eval" / "silver" / "a" / "ok1.txt").read_text(
+        encoding="utf-8"
+    )
     assert silver.startswith("# SILVER") and "NOT human-reviewed" in silver
     assert (
-        json.loads((tmp_path / "eval" / "silver" / "a" / "SOURCE.json").read_text())[
-            "run"
-        ]
+        json.loads(
+            (tmp_path / "eval" / "silver" / "a" / "SOURCE.json").read_text(
+                encoding="utf-8"
+            )
+        )["run"]
         == "arb"
     )
     assert not (tmp_path / "eval" / "refs").exists()  # never mixed with human refs
@@ -273,15 +299,19 @@ def test_config_delta_and_apply():
 def test_select_dry_run_stacks_deltas(tmp_path):
     ex = tmp_path / "experiments"
     ex.mkdir()
-    (ex / "base.json").write_text('{"prompt_file": "p.txt", "options": {}}')
-    (ex / "a.json").write_text(
-        '{"prompt_file": "p.txt", "options": {"language": "en"}}'
+    (ex / "base.json").write_text(
+        '{"prompt_file": "p.txt", "options": {}}', encoding="utf-8"
     )
-    (ex / "same.json").write_text('{"prompt_file": "p.txt", "options": {}}')
+    (ex / "a.json").write_text(
+        '{"prompt_file": "p.txt", "options": {"language": "en"}}', encoding="utf-8"
+    )
+    (ex / "same.json").write_text(
+        '{"prompt_file": "p.txt", "options": {}}', encoding="utf-8"
+    )
     res = h.select(str(tmp_path), "base", ["a", "same"], dry_run=True)
     assert res["decisions"][0]["delta"] == {"options": {"language": "en"}}
     assert res["decisions"][1]["skipped"]
-    cfg = json.loads((ex / "sel-01-a.json").read_text())
+    cfg = json.loads((ex / "sel-01-a.json").read_text(encoding="utf-8"))
     assert (
         cfg["options"] == {"language": "en"} and "greedy step 1" in cfg["description"]
     )
@@ -300,7 +330,7 @@ def test_failed_arbiter_clip_is_skipped_and_stale_silver_removed(tmp_path, monke
     home = _run_home(tmp_path, ["ok1", "empty2"])
     stale = tmp_path / "eval" / "silver" / "a" / "empty2.txt"
     stale.parent.mkdir(parents=True)
-    stale.write_text("# SILVER: old\n[00:00] stale words\n")
+    stale.write_text("# SILVER: old\n[00:00] stale words\n", encoding="utf-8")
     h.run(home, "x")
     h.make_silver(home, "x", "a")
     assert not stale.exists()
@@ -309,9 +339,9 @@ def test_failed_arbiter_clip_is_skipped_and_stale_silver_removed(tmp_path, monke
 
 def test_no_prompt_with_glossary_is_rejected(tmp_path):
     (tmp_path / "experiments").mkdir()
-    (tmp_path / "g.txt").write_text("term\n")
+    (tmp_path / "g.txt").write_text("term\n", encoding="utf-8")
     (tmp_path / "experiments" / "x.json").write_text(
-        '{"no_prompt": true, "glossary_file": "g.txt", "options": {}}'
+        '{"no_prompt": true, "glossary_file": "g.txt", "options": {}}', encoding="utf-8"
     )
     with pytest.raises(ValueError, match="mutually exclusive"):
         h.load_experiment(str(tmp_path), "x")
@@ -320,9 +350,9 @@ def test_no_prompt_with_glossary_is_rejected(tmp_path):
 def test_select_keeps_only_if_every_reference_set_passes(tmp_path, monkeypatch):
     ex = tmp_path / "experiments"
     ex.mkdir()
-    (ex / "base.json").write_text('{"options": {}}')
-    (ex / "a.json").write_text('{"options": {"seed": 1}}')
-    (ex / "b.json").write_text('{"options": {"seed": 2}}')
+    (ex / "base.json").write_text('{"options": {}}', encoding="utf-8")
+    (ex / "a.json").write_text('{"options": {"seed": 1}}', encoding="utf-8")
+    (ex / "b.json").write_text('{"options": {"seed": 2}}', encoding="utf-8")
     runs = []
     monkeypatch.setattr(h, "run", lambda home, name: runs.append(name))
     verdicts = {("sel-01-a", "silver/x"): True, ("sel-01-a", "silver/y"): False,
