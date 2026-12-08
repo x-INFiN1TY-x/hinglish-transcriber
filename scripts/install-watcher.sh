@@ -19,7 +19,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LABEL="local.hinglish-transcriber.watch"
+LABEL="${HT_WATCH_LABEL:-local.hinglish-transcriber.watch}" # overridable for sandboxed tests
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 APP="$HOME/Applications/Hinglish Transcriber Watcher.app"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/hinglish-transcriber"
@@ -64,8 +64,13 @@ mkdir -p "$CONF_DIR"
     echo "# Written by install-watcher.sh — folders whose new recordings are imported."
     for d in ${IMPORT_DIRS[@]+"${IMPORT_DIRS[@]}"}; do echo "import_from=$d"; done
 } >"$CONF_DIR/watch.conf"
-XDG_STATE_HOME="$(dirname "$STATE_DIR")" HINGLISH_CONFIG_DIR="$CONF_DIR" \
-    "$SCRIPT_DIR/watch-folder.sh" --init "$WATCH_DIR"
+# Only on the FIRST install: re-running (a repair) must not re-mark recordings
+# that arrived while the watcher was down as backlog. New import folders are
+# initialised by the watcher itself on its first readable scan.
+if [ ! -f "$STATE_DIR/watch-seen.txt" ]; then
+    XDG_STATE_HOME="$(dirname "$STATE_DIR")" HINGLISH_CONFIG_DIR="$CONF_DIR" \
+        "$SCRIPT_DIR/watch-folder.sh" --init "$WATCH_DIR"
+fi
 
 # 2. Build the applet. Paths are embedded as AppleScript string literals.
 as_quote() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
@@ -77,21 +82,31 @@ on run
 	do shell script "XDG_STATE_HOME=" & quoted form of $(as_quote "$(dirname "$STATE_DIR")") & " " & quoted form of $(as_quote "$SCRIPT_DIR/watch-folder.sh") & " " & quoted form of $(as_quote "$WATCH_DIR") & " >> " & quoted form of $(as_quote "$LOG") & " 2>&1"
 end run
 EOF
-rm -rf "$APP"
-osacompile -o "$APP" "$SRC"
+# Rebuild the applet only if its command changed: macOS ties folder / Full Disk
+# Access permissions to the exact app, so a rebuilt applet loses them.
+if [ -d "$APP" ] && [ "$(osadecompile "$APP/Contents/Resources/Scripts/main.scpt" 2>/dev/null)" = "$(osacompile -o "$TMP/check.scpt" "$SRC" >/dev/null 2>&1 && osadecompile "$TMP/check.scpt" 2>/dev/null)" ]; then
+    echo "Watcher app unchanged — keeping it (and its permissions)."
+    REBUILT=0
+else
+    rm -rf "$APP"
+    osacompile -o "$APP" "$SRC"
+    REBUILT=1
+fi
 rm -rf "$TMP"
-INFO="$APP/Contents/Info.plist"
-plist_put() { # plist_put KEY TYPE VALUE — set, or add if missing
-    /usr/libexec/PlistBuddy -c "Set :$1 $3" "$INFO" 2>/dev/null ||
-        /usr/libexec/PlistBuddy -c "Add :$1 $2 $3" "$INFO"
-}
-plist_put CFBundleIdentifier string local.hinglish-transcriber.watcher
-plist_put LSUIElement bool true # no Dock icon
-for key in NSDesktopFolderUsageDescription NSDocumentsFolderUsageDescription \
-    NSDownloadsFolderUsageDescription; do
-    plist_put "$key" string "Transcribes new recordings in the folder you chose."
-done
-codesign --force --deep --sign - "$APP" # re-sign after editing Info.plist
+if [ "$REBUILT" -eq 1 ]; then # never touch a kept app: edits break its signature
+    INFO="$APP/Contents/Info.plist"
+    plist_put() { # plist_put KEY TYPE VALUE — set, or add if missing
+        /usr/libexec/PlistBuddy -c "Set :$1 $3" "$INFO" 2>/dev/null ||
+            /usr/libexec/PlistBuddy -c "Add :$1 $2 $3" "$INFO"
+    }
+    plist_put CFBundleIdentifier string local.hinglish-transcriber.watcher
+    plist_put LSUIElement bool true # no Dock icon
+    for key in NSDesktopFolderUsageDescription NSDocumentsFolderUsageDescription \
+        NSDownloadsFolderUsageDescription; do
+        plist_put "$key" string "Transcribes new recordings in the folder you chose."
+    done
+    codesign --force --deep --sign - "$APP" # re-sign after editing Info.plist
+fi
 
 # 3. LaunchAgent: run the applet whenever the folder changes (and at login).
 xml() { printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
