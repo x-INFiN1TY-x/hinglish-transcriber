@@ -37,6 +37,21 @@ This project transcribes Hinglish audio to **Roman-script text** (e.g., *"toh ba
 
 ---
 
+## 🍎 Install on your Mac — no technical skills needed
+
+1. Download **Install-Hinglish-Transcriber.zip** from the
+   [latest release](https://github.com/x-INFiN1TY-x/hinglish-transcriber/releases/latest) and open it.
+2. Double-click **Install Hinglish Transcriber**. The first time, macOS blocks apps from outside
+   the App Store: click **Done**, then **System Settings → Privacy & Security → Open Anyway**.
+3. Follow the installer (≈ 10–15 min, mostly downloads). Then drop recordings into the
+   **Hinglish Transcriber** folder — the transcript opens by itself.
+
+Needs an Apple Silicon Mac (M1 or newer). Everything stays on your Mac. The installer is
+self-healing: re-running it resumes or repairs, and a daily check fixes anything that broke.
+Details for maintainers: [`installer/README.md`](installer/README.md).
+
+---
+
 ## ⚡ Quick Start
 
 ```bash

@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### Added
+- **One-step macOS installer** (`installer/`) — double-click "Install Hinglish
+  Transcriber" (or a Terminal one-liner). Installs a private Python via a pinned,
+  checksum-verified `uv`, hash-locked packages, the pinned model, the drag-and-drop
+  app and automatic transcription, then proves it with a test transcription. No
+  Xcode, Homebrew or admin password needed. Self-healing: every step is idempotent
+  and resumable, a daily health check repairs breakage, and the launcher repairs a
+  broken installation and retries the file. Repair/Uninstall from the same app.
+- The engine needs no system ffmpeg (bundled via imageio-ffmpeg) and no torchaudio
+  audio backend; the default model revision is pinned and loads fully offline.
 - **Folder watcher (macOS)** — `scripts/install-watcher.sh DIR` transcribes new
   recordings automatically and opens the transcript (LaunchAgent + a tiny applet
   that holds the folder permission; backlog untouched; files still being
