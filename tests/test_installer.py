@@ -338,9 +338,13 @@ def test_damaged_install_is_restored_only_from_verified_identical_files(
     )
     (bin_dir / "curl").chmod(0o755)
     e["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
+    scratch = tmp / "scratch"
+    scratch.mkdir()
+    e["TMPDIR"] = str(scratch)
     r = _inst(e, "repair", "--skip-model", "--source", str(app / "current"))
     assert r.returncode == 0, r.stderr
     assert victim.read_text() == original
+    assert list(scratch.iterdir()) == []  # the download is cleaned up
 
 
 def test_restore_refuses_a_tampered_release(env):
@@ -359,9 +363,13 @@ def test_restore_refuses_a_tampered_release(env):
     )
     (bin_dir / "curl").chmod(0o755)
     e["PATH"] = f"{bin_dir}:{os.environ['PATH']}"
+    scratch = tmp / "scratch"
+    scratch.mkdir()
+    e["TMPDIR"] = str(scratch)
     r = _inst(e, "repair", "--skip-model", "--source", str(app / "current"))
     assert r.returncode == 1 and "choose Repair" in r.stderr
     assert (app / "current" / "engine.py").read_text() == "# damaged\n"  # not replaced
+    assert list(scratch.iterdir()) == []  # cleaned up on refusal too
 
 
 def test_bootstrap_cleans_up_and_exits_zero(tmp_path):

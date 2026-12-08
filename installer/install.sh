@@ -231,11 +231,17 @@ check_code() {
 }
 valid_version() { printf '%s' "$1" | grep -Eq '^[0-9][0-9A-Za-z._-]*$'; }
 FETCH_TMP=""
-fetch_release_source() { # fetch_release_source VER — source of tag vVER into $FETCH_TMP; prints its dir
+FETCH_SRC=""
+fetch_release_source() { # fetch_release_source VER — sets FETCH_TMP / FETCH_SRC.
+    # Globals, NOT stdout: under $(...) a subshell would lose FETCH_TMP, and the
+    # download would never be cleaned up.
     FETCH_TMP="$(mktemp -d)"
+    FETCH_SRC=""
     retry 3 curl -fsSL --connect-timeout 20 -o "$FETCH_TMP/src.tgz" \
         "https://github.com/$REPO_SLUG/archive/refs/tags/v$1.tar.gz" >>"$LOG" 2>&1 &&
-        tar -xzf "$FETCH_TMP/src.tgz" -C "$FETCH_TMP" && ls -d "$FETCH_TMP"/*/ | head -1
+        tar -xzf "$FETCH_TMP/src.tgz" -C "$FETCH_TMP" || return 1
+    FETCH_SRC="$(ls -d "$FETCH_TMP"/*/ 2>/dev/null | head -1)"
+    [ -n "$FETCH_SRC" ]
 }
 apply_code() {
     local ver stage src="$SRC" only_listed=""
@@ -246,7 +252,7 @@ apply_code() {
         # never become an unattended update to different code.
         ver="$(cat "$CURRENT/VERSION" 2>/dev/null)"
         src=""
-        valid_version "$ver" && src="$(fetch_release_source "$ver")"
+        valid_version "$ver" && fetch_release_source "$ver" && src="$FETCH_SRC"
         if [ -z "$src" ] || ! (cd "$src" && shasum -a 256 -c --quiet "$CURRENT/.manifest" >/dev/null 2>&1); then
             [ -n "$FETCH_TMP" ] && rm -rf "$FETCH_TMP"
             fail "Some app files are damaged and could not be restored automatically. Please open the Install Hinglish Transcriber app and choose Repair."
