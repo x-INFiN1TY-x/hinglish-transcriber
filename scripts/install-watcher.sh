@@ -79,7 +79,7 @@ SRC="$TMP/watcher.applescript"
 cat >"$SRC" <<EOF
 -- Hinglish Transcriber Watcher — launched by launchd ($LABEL) on folder changes.
 on run
-	do shell script "XDG_STATE_HOME=" & quoted form of $(as_quote "$(dirname "$STATE_DIR")") & " " & quoted form of $(as_quote "$SCRIPT_DIR/watch-folder.sh") & " " & quoted form of $(as_quote "$WATCH_DIR") & " >> " & quoted form of $(as_quote "$LOG") & " 2>&1"
+	do shell script "XDG_STATE_HOME=" & quoted form of $(as_quote "$(dirname "$STATE_DIR")") & " HINGLISH_CONFIG_DIR=" & quoted form of $(as_quote "$CONF_DIR") & " " & quoted form of $(as_quote "$SCRIPT_DIR/watch-folder.sh") & " " & quoted form of $(as_quote "$WATCH_DIR") & " >> " & quoted form of $(as_quote "$LOG") & " 2>&1"
 end run
 EOF
 # Rebuild the applet only if its command changed: macOS ties folder / Full Disk

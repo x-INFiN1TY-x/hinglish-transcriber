@@ -254,3 +254,30 @@ def test_self_heal_runs_at_most_once_an_hour(env):
         (tmp / name).write_bytes(b"")
         assert _run(e, tmp / name).returncode != 0
     assert (tmp / "installer-calls").read_text().count("x") == 1
+
+
+def test_installed_copy_uses_its_own_install_not_home(env, tmp_path):
+    e, tmp = env
+    app = tmp_path / "Some Install"  # an install that is NOT under $HOME
+    cur = app / "current"
+    (cur / "scripts").mkdir(parents=True)
+    import shutil
+
+    shutil.copy(WRAPPER, cur / "scripts" / "transcribe-wrapper.sh")
+    (cur / ".installed").write_text("")
+    (cur / "transcribe.py").write_text("")
+    venv_py = app / "venv" / "bin" / "python"
+    venv_py.parent.mkdir(parents=True)
+    venv_py.write_text(
+        f'#!/bin/bash\necho "VENV-PY" >> "{tmp}/which-python"\nexec "{tmp}/fakepy" "$@"\n'
+    )
+    venv_py.chmod(0o755)
+    e.pop("PYTHON")  # no override: the wrapper must pick the install's own venv
+    audio = tmp / "a.m4a"
+    audio.write_bytes(b"")
+    r = subprocess.run(
+        ["bash", str(cur / "scripts" / "transcribe-wrapper.sh"), str(audio)],
+        env=e, capture_output=True, text=True, timeout=60,
+    )  # fmt: skip
+    assert r.returncode == 0, r.stderr
+    assert (tmp / "which-python").read_text().strip() == "VENV-PY"

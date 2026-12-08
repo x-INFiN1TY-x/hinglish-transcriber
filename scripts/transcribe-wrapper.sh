@@ -33,6 +33,14 @@ STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/hinglish-transcriber"
 export PATH="/opt/homebrew/bin:/opt/local/bin:/usr/local/bin:$PATH"
 
 APP_HOME="${HT_APP_HOME:-$HOME/Library/Application Support/Hinglish Transcriber}"
+if [ -z "${HT_APP_HOME:-}" ] && [ -f "$REPO_DIR/.installed" ]; then
+    # An installed copy belongs to the install it lives in (…/current or
+    # …/releases/<version>) — never to whatever $HOME happens to point at.
+    case "$(basename "$(dirname "$REPO_DIR")")" in
+        releases) APP_HOME="$(dirname "$(dirname "$REPO_DIR")")" ;;
+        *) APP_HOME="$(dirname "$REPO_DIR")" ;;
+    esac
+fi
 resolve_python() {
     if [ -n "${HT_PYTHON_OVERRIDE:-}" ]; then
         PYTHON="$HT_PYTHON_OVERRIDE"
