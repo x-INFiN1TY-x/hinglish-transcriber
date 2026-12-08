@@ -229,16 +229,25 @@ copy_in() { # copy_in SRC DEST — under a non-audio name first, so no scan sees
     return 1
 }
 PENDING_IMPORT=0 # kept for the main loop; imports never wait in-process
+IMPORT_STATUS="$STATE_DIR/import-status" # EPOCH<TAB>ok|denied<TAB>DIR — read by the installer
+record_import_status() {
+    printf '%s\t%s\t%s\n' "$(date +%s)" "$1" "$2" >>"$IMPORT_STATUS"
+    if [ "$(wc -l <"$IMPORT_STATUS" | tr -d ' ')" -gt 200 ]; then # stay small
+        tail -n 50 "$IMPORT_STATUS" >"$IMPORT_STATUS.tmp" && mv "$IMPORT_STATUS.tmp" "$IMPORT_STATUS"
+    fi
+}
 import_new() {
     local d src e kind dest s m base n at
     [ ${#IMPORT_DIRS[@]} -eq 0 ] && return 0
     for d in "${IMPORT_DIRS[@]}"; do
         if ! ls "$d" >/dev/null 2>&1; then
+            record_import_status denied "$d"
             log "ERROR: cannot read import folder $d — grant the watcher app access"
             log "       (Voice Memos: System Settings → Privacy & Security → Full Disk Access)"
             notify_err "Cannot read $(basename "$d") — grant access in Privacy & Security"
             continue
         fi
+        record_import_status ok "$d"
         if ! dir_initialised "$d"; then
             init_import_dir "$d" # first readable scan: existing contents are backlog
             continue
